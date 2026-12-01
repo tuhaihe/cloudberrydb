@@ -53,7 +53,7 @@ CPhysicalCTEConsumer::CPhysicalCTEConsumer(CMemoryPool *mp, ULONG id,
 	// producer pruned (that would run past the shared tuple) nor decide what to
 	// keep from its own per-column usage. Drive the consumer's kept set from the
 	// producer's used mask, which is the single source of truth. When the
-	// producer was not pruned (mask is NULL) fall back to the previous behavior.
+	// producer was not pruned (mask is NULL), see below.
 	CCTEInfo *pcteinfo = COptCtxt::PoctxtFromTLS()->Pcteinfo();
 	CLogicalCTEProducer *popProducer =
 		CLogicalCTEProducer::PopConvert(pcteinfo->PexprCTEProducer(m_id)->Pop());
@@ -61,11 +61,28 @@ CPhysicalCTEConsumer::CPhysicalCTEConsumer(CMemoryPool *mp, ULONG id,
 	GPOS_ASSERT_IMP(nullptr != producer_umask,
 					popProducer->Pdrgpcr()->Size() == colref_size);
 
+	// Cloudberry: a producer that was not pruned (e.g. one created by an xform
+	// such as the full join expansion) emits all of its columns. A consumer
+	// may then only drop trailing columns: dropping one in the middle, such as
+	// the unreferenced system columns between "a" and a referenced
+	// gp_segment_id, would make it read the later columns from the wrong
+	// positions of the shared tuple. Keep every column up to the last used one.
+	ULONG num_kept_prefix = 0;
+	if (nullptr == producer_umask)
+	{
+		for (ULONG index = 0; index < colref_size; index++)
+		{
+			if ((*colref_array)[index]->GetUsage(true, true) == CColRef::EUsed)
+			{
+				num_kept_prefix = index + 1;
+			}
+		}
+	}
+
 	for (ULONG index = 0; index < colref_size; index++) {
 		CColRef *col_ref = (*colref_array)[index];
-		BOOL kept = (nullptr != producer_umask)
-						? producer_umask[index]
-						: (col_ref->GetUsage(true, true) == CColRef::EUsed);
+		BOOL kept = (nullptr != producer_umask) ? producer_umask[index]
+												: (index < num_kept_prefix);
 		if (kept) {
 			m_pdrgpcr->Append(col_ref);
 			m_pidxmap->Append(GPOS_NEW(m_mp) ULONG(index));

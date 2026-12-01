@@ -87,6 +87,38 @@ join agent y on x.p_id=y.p_id
 join agent z on x.p_id=z.p_id
 order by 1,2,3;
 
+-- Cloudberry: CTEs created by an xform (here the full join expansion) are not
+-- pruned, so the producer emits every column of the scan, system columns
+-- included. A consumer that referenced "a" and gp_segment_id used to drop the
+-- system columns in between and then read ctid/xmin from the shared tuple in
+-- place of gp_segment_id/tableoid. ORCA must agree with the planner.
+create table wa (a int, x int, y text) distributed by (a);
+create table wb (b int, z int, w text) distributed by (b);
+insert into wa select i, i, 'x' from generate_series(-1, 1) i;
+insert into wb select i, i, 'y' from generate_series(-1, 2) i;
+analyze wa;
+analyze wb;
+set optimizer_expand_fulljoin = on;
+-- start_ignore
+select disable_xform('CXformFullOuterJoin2HashJoin');
+select disable_xform('CXformImplementFullOuterMergeJoin');
+-- end_ignore
+
+explain (costs off)
+select a, b, wa.gp_segment_id from wa full join wb on a = b order by 1, 2;
+select a, b, wa.gp_segment_id from wa full join wb on a = b order by 1, 2;
+select a, b, wa.tableoid::regclass from wa full join wb on a = b order by 1, 2;
+select a, b, wa.gp_segment_id, wa.ctid is not null as has_ctid
+from wa full join wb on a = b order by 1, 2;
+select a, b, wb.tableoid::regclass, wb.gp_segment_id
+from wa full join wb on a = b order by 1, 2;
+
+-- start_ignore
+select enable_xform('CXformFullOuterJoin2HashJoin');
+select enable_xform('CXformImplementFullOuterMergeJoin');
+-- end_ignore
+reset optimizer_expand_fulljoin;
+
 -- start_ignore
 drop schema cte_mc cascade;
 -- end_ignore
