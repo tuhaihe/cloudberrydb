@@ -714,7 +714,11 @@ def impl(context):
 
 @when('the user waits until {process_name} process is completed')
 def impl(context, process_name):
-    wait_process_command = "while ps ux | grep %s | grep -v grep; do sleep 0.1; done;" % process_name
+    # Cloudberry: skip zombies.  When a test kills a parent process, its
+    # children go to PID 1, which in a CI job container is "tail -f
+    # /dev/null" and never reaps them, so a finished child stays listed as
+    # <defunct> and the loop never ends.
+    wait_process_command = "while ps ux | grep %s | grep -v grep | grep -v defunct; do sleep 0.1; done;" % process_name
     run_cmd(wait_process_command)
 
 
@@ -2614,7 +2618,13 @@ def impl(context, gppkg_name):
 @when('the user runs command "{command}" on all hosts without validation')
 @then('the user runs command "{command}" on all hosts without validation')
 def impl(context, command):
-    hostlist = get_all_hostnames_as_list(context, 'template1')
+    # Cloudberry: read the host list in utility mode.  When a scenario has
+    # set a segment's address to an unresolvable name, the coordinator
+    # refuses ordinary connections ("cannot resolve network address").
+    with closing(dbconn.connect(dbconn.DbURL(dbname='template1'), utility=True,
+                                unsetSearchPath=False)) as conn:
+        hostlist = [row[0].strip() for row in dbconn.query(
+            conn, "SELECT DISTINCT hostname FROM gp_segment_configuration").fetchall()]
 
     for hostname in set(hostlist):
         cmd = Command(name='running command:%s' % command,

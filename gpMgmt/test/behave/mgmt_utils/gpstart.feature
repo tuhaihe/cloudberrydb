@@ -6,6 +6,9 @@ Feature: gpstart behave tests
     Scenario: gpstart correctly identifies down segments
         Given the database is running
           And a mirror has crashed
+          # Cloudberry: gpstart skips the mirror only if FTS has marked it
+          # down before the cluster stops.
+          And the user waits until mirror on content 0 is down
           And the database is not running
          When the user runs "gpstart -a"
 	  And pgpassfile is exists
