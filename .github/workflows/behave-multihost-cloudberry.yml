@@ -31,8 +31,8 @@
 # 1. **Build Job**: builds Apache Cloudberry and creates the source and
 #    RPM artifacts, as in behave-cloudberry.yml.
 # 2. **Multi-host Behave Jobs**: each matrix entry starts its own cluster
-#    of eight containers on the runner and runs the selected features on
-#    the coordinator.  The host names are the ones the tests use:
+#    of eight containers on the runner and runs one feature on the
+#    coordinator.  The host names are the ones the tests use:
 #      cdw (alias mdw)  coordinator
 #      scdw             standby coordinator
 #      sdw1 - sdw4      segment hosts, 2 primaries and 2 mirrors each
@@ -94,33 +94,25 @@ jobs:
           SELECTION: ${{ github.event.inputs.test_selection || 'all' }}
         run: |
           set -eo pipefail
-          # behave_args is added to the common arguments
+          # One feature per entry, each on its own cluster: the scenarios
+          # stop segments, create their own clusters and change
+          # COORDINATOR_DATA_DIRECTORY, so a feature cannot rely on the state
+          # another one leaves.  behave_args is added to the common arguments
           # "--tags ~@extended --tags ~@not_implemented --tags ~@differential".
-          # The utilities that have only a few @concourse_cluster scenarios
-          # share one cluster.
           ALL='[
-            {"test":"mh-gprecoverseg",
-             "features":["test/behave/mgmt_utils/gprecoverseg.feature"],
-             "behave_args":"--tags @concourse_cluster"},
-            {"test":"mh-mirrors",
-             "features":["test/behave/mgmt_utils/gpaddmirrors.feature",
-                         "test/behave/mgmt_utils/gpmovemirrors.feature"],
-             "behave_args":"--tags @concourse_cluster"},
-            {"test":"mh-cluster-utilities",
-             "features":["test/behave/mgmt_utils/gpstart.feature",
-                         "test/behave/mgmt_utils/gpstop.feature",
-                         "test/behave/mgmt_utils/gpstate.feature",
-                         "test/behave/mgmt_utils/gpconfig.feature",
-                         "test/behave/mgmt_utils/gpinitstandby.feature",
-                         "test/behave/mgmt_utils/gpactivatestandby.feature",
-                         "test/behave/mgmt_utils/gpcheckperf.feature"],
-             "behave_args":"--tags @concourse_cluster"},
-            {"test":"mh-gpexpand",
-             "features":["test/behave/mgmt_utils/gpexpand.feature"]},
-            {"test":"mh-gprecoverseg-newhost",
-             "features":["test/behave/mgmt_utils/gprecoverseg_newhost.feature"]},
-            {"test":"mh-gpssh-exkeys",
-             "features":["test/behave/mgmt_utils/gpssh_exkeys.feature"]}
+            {"test":"mh-gpactivatestandby","features":["test/behave/mgmt_utils/gpactivatestandby.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpaddmirrors","features":["test/behave/mgmt_utils/gpaddmirrors.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpcheckperf","features":["test/behave/mgmt_utils/gpcheckperf.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpconfig","features":["test/behave/mgmt_utils/gpconfig.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpexpand","features":["test/behave/mgmt_utils/gpexpand.feature"]},
+            {"test":"mh-gpinitstandby","features":["test/behave/mgmt_utils/gpinitstandby.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpmovemirrors","features":["test/behave/mgmt_utils/gpmovemirrors.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gprecoverseg","features":["test/behave/mgmt_utils/gprecoverseg.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gprecoverseg-newhost","features":["test/behave/mgmt_utils/gprecoverseg_newhost.feature"]},
+            {"test":"mh-gpssh-exkeys","features":["test/behave/mgmt_utils/gpssh_exkeys.feature"]},
+            {"test":"mh-gpstart","features":["test/behave/mgmt_utils/gpstart.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpstate","features":["test/behave/mgmt_utils/gpstate.feature"],"behave_args":"--tags @concourse_cluster"},
+            {"test":"mh-gpstop","features":["test/behave/mgmt_utils/gpstop.feature"],"behave_args":"--tags @concourse_cluster"}
           ]'
           if [[ "$SELECTION" == "all" ]]; then
             RESULT=$(jq -c '{include: .}' <<< "$ALL")
@@ -411,8 +403,11 @@ jobs:
           set -o pipefail
           echo "Behave args: $BEHAVE_ARGS"
           echo "Features: $FEATURES"
+          # A scenario that waits for a cluster that cannot recover would
+          # otherwise hold the runner until the job times out, and the logs
+          # would not be collected.
           docker exec -u gpadmin cdw bash -lc "source ~/multihost-env.sh && cd \$SRC_DIR/gpMgmt && \
-            PYTHONPATH=\$SRC_DIR/gpMgmt:\$PYTHONPATH behave $BEHAVE_ARGS $FEATURES" \
+            PYTHONPATH=\$SRC_DIR/gpMgmt:\$PYTHONPATH timeout -k 1m 180m behave $BEHAVE_ARGS $FEATURES" \
             2>&1 | tee "$MH_LOGS/behave.log"
 
       - name: Collect logs
