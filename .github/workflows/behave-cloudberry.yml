@@ -60,7 +60,7 @@ name: Apache Cloudberry Behave
 
 on:
   push:
-    branches: [main, REL_2_STABLE]
+    branches: [main, REL_2_STABLE, ci-verify-behave]
   pull_request:
     branches: [main, REL_2_STABLE]
     types: [opened, synchronize, reopened]
@@ -641,6 +641,8 @@ jobs:
           SRC_DIR: ${{ github.workspace }}
         run: |
           set -eo pipefail
+          # TEMP (fork only): the demo script expects the checkout in ../cloudberry.
+          [ -e "$(dirname "$GITHUB_WORKSPACE")/cloudberry" ] || ln -s "$GITHUB_WORKSPACE" "$(dirname "$GITHUB_WORKSPACE")/cloudberry"
           chmod +x "${SRC_DIR}"/devops/build/automation/cloudberry/scripts/create-cloudberry-demo-cluster.sh
 
           if ! time su - gpadmin -c "cd ${SRC_DIR} && NUM_PRIMARY_MIRROR_PAIRS='3' SRC_DIR=${SRC_DIR} ${SRC_DIR}/devops/build/automation/cloudberry/scripts/create-cloudberry-demo-cluster.sh"; then

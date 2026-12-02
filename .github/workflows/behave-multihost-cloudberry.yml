@@ -51,6 +51,8 @@
 name: Apache Cloudberry Multi-host Behave
 
 on:
+  push:
+    branches: [ci-verify-behave]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
