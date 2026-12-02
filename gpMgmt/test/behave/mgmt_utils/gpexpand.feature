@@ -234,7 +234,10 @@ Feature: expand the cluster by adding more segments
         When the user runs gpexpand to redistribute
         Then the tablespace is valid after gpexpand
 
+    # Cloudberry: needs the gpexpand part of Greenplum commit ceb66bab5a1
+    # (Handle ICProxy addresses during gpexpand), not ported yet.
     @gpexpand_icproxy
+    @not_implemented
     Scenario: Cluster expansion failed (no new proxy address) with IC proxy mode enabled
         Given the database is not running
         And a working directory of the test as '/data/gpdata/gpexpand'
@@ -252,7 +255,10 @@ Feature: expand the cluster by adding more segments
         Then gpexpand should return a return code of 3
         And gpexpand should print "Checking ICProxy addresses failed" to stdout
 
+    # Cloudberry: needs the gpexpand part of Greenplum commit ceb66bab5a1
+    # (Handle ICProxy addresses during gpexpand), not ported yet.
     @gpexpand_icproxy
+    @not_implemented
     Scenario: Cluster expansion failed (bind an wrong proxy address) with IC proxy mode enabled
         Given the database is not running
         And a working directory of the test as '/data/gpdata/gpexpand'
@@ -270,7 +276,10 @@ Feature: expand the cluster by adding more segments
         Then gpexpand should return a return code of 3
         And gpexpand should print "The ic_proxy process failed to bind or listen" to stdout
 
+    # Cloudberry: needs the gpexpand part of Greenplum commit ceb66bab5a1
+    # (Handle ICProxy addresses during gpexpand), not ported yet.
     @gpexpand_icproxy
+    @not_implemented
     Scenario: Cluster expansion successful with IC proxy mode enabled
         Given the database is not running
         And a working directory of the test as '/data/gpdata/gpexpand'
@@ -638,6 +647,9 @@ Feature: expand the cluster by adding more segments
     @gpexpand_mirrors
     @gpexpand_segment
     @gpexpand_verify_catalogs
+    # Cloudberry: needs Greenplum commit 988c9400ef1 (exclude db_analyze
+    # from the gpexpand template), not ported yet.
+    @not_implemented
     Scenario: expand a cluster that has mirrors and check that gpexpand does not copy extra data directories from master
         Given the database is not running
         # need to remove this log because otherwise SCAN_LOG may pick up a previous error/warning in the log
@@ -660,6 +672,9 @@ Feature: expand the cluster by adding more segments
 
     @gpexpand_no_mirrors
     @gpexpand_segment
+    # Cloudberry: needs the gpexpand part of Greenplum commit 6b7e4c3dbb5
+    # (skip expanded/broken tables when redistributing), not ported yet.
+    @not_implemented
     Scenario: gpexpand should skip already expanded/broken tables when redistributing
         Given the database is not running
         And a working directory of the test as '/data/gpdata/gpexpand'

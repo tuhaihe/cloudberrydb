@@ -513,6 +513,27 @@ def impl(context, config, old_host, new_host, mode):
             mkdir_cmd.run(validateAfter=True)
 
 
+# Ported from Greenplum Database (greenplum-db/gpdb-archive @ 8907569f7ec),
+# which added the gprecoverseg_newhost scenarios that use it.
+@given("edit the input file to recover with content id {content_id} to host {recovery_host}")
+def impl(context, content_id, recovery_host):
+    content_id = int(content_id)
+    segments = GpArray.initFromCatalog(dbconn.DbURL()).getSegmentList()
+    for seg in segments:
+
+        if seg.mirrorDB.getSegmentContentId() == content_id :
+            mirror = seg.mirrorDB
+            valid_config = '{}|{}|{} {}|{}|{}'.format(mirror.getSegmentHostName(),
+                                             mirror.getSegmentPort(),
+                                             mirror.getSegmentDataDirectory(),
+                                             recovery_host,
+                                             mirror.getSegmentPort(),
+                                             mirror.getSegmentDataDirectory())
+            with open(context.mirror_context.input_file_path(), 'a') as fd:
+                fd.write('{}\n'.format(valid_config))
+            break
+
+
 @given("edit the input file to recover mirror with content {content} full inplace")
 def impl(context, content):
     content = int(content)

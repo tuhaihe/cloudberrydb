@@ -99,12 +99,14 @@ jobs:
           # COORDINATOR_DATA_DIRECTORY, so a feature cannot rely on the state
           # another one leaves.  behave_args is added to the common arguments
           # "--tags ~@extended --tags ~@not_implemented --tags ~@differential".
+          # @gpexpand_icw_db_concourse loads a dump of the ICW database that
+          # only the Concourse clusters had.
           ALL='[
             {"test":"mh-gpactivatestandby","features":["test/behave/mgmt_utils/gpactivatestandby.feature"],"behave_args":"--tags @concourse_cluster"},
             {"test":"mh-gpaddmirrors","features":["test/behave/mgmt_utils/gpaddmirrors.feature"],"behave_args":"--tags @concourse_cluster"},
             {"test":"mh-gpcheckperf","features":["test/behave/mgmt_utils/gpcheckperf.feature"],"behave_args":"--tags @concourse_cluster"},
             {"test":"mh-gpconfig","features":["test/behave/mgmt_utils/gpconfig.feature"],"behave_args":"--tags @concourse_cluster"},
-            {"test":"mh-gpexpand","features":["test/behave/mgmt_utils/gpexpand.feature"]},
+            {"test":"mh-gpexpand","features":["test/behave/mgmt_utils/gpexpand.feature"],"behave_args":"--tags ~@gpexpand_icw_db_concourse"},
             {"test":"mh-gpinitstandby","features":["test/behave/mgmt_utils/gpinitstandby.feature"],"behave_args":"--tags @concourse_cluster"},
             {"test":"mh-gpmovemirrors","features":["test/behave/mgmt_utils/gpmovemirrors.feature"],"behave_args":"--tags @concourse_cluster"},
             {"test":"mh-gprecoverseg","features":["test/behave/mgmt_utils/gprecoverseg.feature"],"behave_args":"--tags @concourse_cluster"},
