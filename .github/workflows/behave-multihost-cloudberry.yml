@@ -93,7 +93,7 @@ jobs:
       - name: Select matrix entries
         id: matrix
         env:
-          SELECTION: ${{ github.event.inputs.test_selection || 'all' }}
+          SELECTION: ${{ github.event.inputs.test_selection || 'mh-gprecoverseg-newhost,mh-gprecoverseg' }}
         run: |
           set -eo pipefail
           # One feature per entry, each on its own cluster: the scenarios

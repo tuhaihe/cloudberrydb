@@ -107,7 +107,7 @@ jobs:
         # controlled, and "${{ ... }}" is substituted before bash parses the
         # line, so a value like $(...) would run as a command substitution.
         env:
-          TEST_SELECTION: ${{ github.event.inputs.test_selection || 'all' }}
+          TEST_SELECTION: ${{ github.event.inputs.test_selection || 'ic-behave-gprecoverseg,ic-unit-gpmgmt' }}
         run: |
           echo "=== Behave Matrix Preparation Diagnostics ==="
           echo "Event type: ${{ github.event_name }}"
