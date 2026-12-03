@@ -679,10 +679,12 @@ def impl(context, process_name, signal_name):
 def impl(context):
     # We keep trying to find the gpcreateseg process using ps,grep
     # and when we find it, we want to kill it only after the trap for ERROR_EXIT is setup (hence the sleep 1)
+    # Cloudberry: skip zombies left by an earlier scenario (see "the user
+    # waits until {process_name} process is completed").
     command = r"""timeout 10m
     bash -c "while sleep 0.1;
-    do if ps ux | grep [g]pcreateseg ;
-    then sleep 1 && ps ux | grep [g]pcreateseg |awk '{print \$2}' | xargs kill ;
+    do if ps ux | grep [g]pcreateseg | grep -v defunct ;
+    then sleep 1 && ps ux | grep [g]pcreateseg | grep -v defunct |awk '{print \$2}' | xargs kill ;
     break 2; fi; done" """
     run_async_command(context, command)
 

@@ -1,14 +1,14 @@
 @gpstart
 Feature: gpstart behave tests
 
+    # Cloudberry: gpstart starts every segment, including those marked down;
+    # see "self.valid = True" in gppylib/gparray.py.  Greenplum skips them.
     @concourse_cluster
     @demo_cluster
+    @not_implemented
     Scenario: gpstart correctly identifies down segments
         Given the database is running
           And a mirror has crashed
-          # Cloudberry: gpstart skips the mirror only if FTS has marked it
-          # down before the cluster stops.
-          And the user waits until mirror on content 0 is down
           And the database is not running
          When the user runs "gpstart -a"
 	  And pgpassfile is exists

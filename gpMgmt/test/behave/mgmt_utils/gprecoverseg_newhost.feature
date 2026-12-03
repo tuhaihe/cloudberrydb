@@ -36,6 +36,9 @@ Feature: gprecoverseg tests involving migrating to a new host
     Given the database is running
     And all the segments are running
     And the segments are synchronized
+    # Cloudberry: earlier scenarios leave pg_rewind logs behind; the checks
+    # below are about the logs of this recovery.
+    And all files in gpAdminLogs directory are deleted on all hosts in the cluster
     And database "gptest" exists
     And the user runs gpconfig sets guc "wal_sender_timeout" with "15s"
     And the user runs "gpstop -air"
