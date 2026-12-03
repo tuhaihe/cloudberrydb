@@ -225,7 +225,10 @@ class RecoveryTriplets(abc.ABC):
         pass
 
     def _get_unreachable_failover_hosts(self, requests) -> List[str]:
-        hostlist = {req.failover_host_address for req in requests if req.failover_host_address}
+        # Cloudberry: check the hostname, not the address.  The management
+        # utilities reach a host over ssh by its hostname, and ssh to an
+        # address such as an IP can fail on a host that is up.
+        hostlist = {req.failover_host_name for req in requests if req.failover_host_name}
         return get_unreachable_segment_hosts(hostlist, min(self.paralleldegree, len(hostlist)))
 
     def getInterfaceHostnameWarnings(self):
@@ -317,7 +320,7 @@ class RecoveryTriplets(abc.ABC):
                 failover.setSegmentAddress(req.failover_host_address)
                 failover.setSegmentPort(int(req.failover_port))
                 failover.setSegmentDataDirectory(req.failover_datadir)
-                failover.unreachable = failover.getSegmentAddress() in unreachable_failover_hosts
+                failover.unreachable = failover.getSegmentHostName() in unreachable_failover_hosts
 
             triplets.append(RecoveryTriplet(req.failed, peer, failover))
 
