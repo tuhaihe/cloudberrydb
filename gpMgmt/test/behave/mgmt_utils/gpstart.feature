@@ -1,11 +1,8 @@
 @gpstart
 Feature: gpstart behave tests
 
-    # Cloudberry: gpstart starts every segment, including those marked down;
-    # see "self.valid = True" in gppylib/gparray.py.  Greenplum skips them.
     @concourse_cluster
     @demo_cluster
-    @not_implemented
     Scenario: gpstart correctly identifies down segments
         Given the database is running
           And a mirror has crashed

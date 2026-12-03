@@ -1510,7 +1510,7 @@ Feature: gprecoverseg tests
     And user immediately stops all primary processes for content 0,1
     And user can start transactions
     And the user suspend the walsender on the primary on content 1
-    And the environment variable "SUSPEND_PG_REWIND" is set to "600"
+    And the environment variable "SUSPEND_PG_REWIND" is set to "600" on all segment hosts
     And a gprecoverseg directory under '/tmp' with mode '0700' is created
     And a gprecoverseg input file is created
     And edit the input file to recover mirror with content 0 incremental
@@ -1747,7 +1747,7 @@ Feature: gprecoverseg tests
     And user can start transactions
     And all the segments are running
     And the segments are synchronized
-    Given the environment variable "SUSPEND_PG_REWIND" is set to "600"
+    Given the environment variable "SUSPEND_PG_REWIND" is set to "600" on all segment hosts
     When the user asynchronously runs "gprecoverseg -ar" and the process is saved
     And the user just waits until recovery_progress.file is created in gpAdminLogs
     Then verify that pg_rewind is running for content 0

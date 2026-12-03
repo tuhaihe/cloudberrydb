@@ -359,6 +359,37 @@ def impl(context, env_var, val):
     context.orig_env[env_var] = os.environ.get(env_var)
     os.environ[env_var] = val
 
+# Cloudberry: utilities run some programs over ssh on the segment hosts,
+# where the environment of this process does not reach.  This step also
+# exports the variable from ~/.bashrc on every segment host, which ssh
+# commands read; "should be restored" and the scenario cleanup remove it.
+def _remote_env_command(env_var, val=None):
+    marker = "# behave-env %s" % env_var
+    cmd = "sed -i '/%s$/d' ~/.bashrc" % marker
+    if val is not None:
+        cmd += "; echo 'export %s=%s %s' >> ~/.bashrc" % (env_var, val, marker)
+    return cmd
+
+
+def _set_remote_env(hosts, env_var, val=None):
+    for host in hosts:
+        Command(name='set %s on %s' % (env_var, host), cmdStr=_remote_env_command(env_var, val),
+                ctxt=REMOTE, remoteHost=host).run(validateAfter=True)
+
+
+@given('the environment variable "{env_var}" is set to "{val}" on all segment hosts')
+def impl(context, env_var, val):
+    context.execute_steps('Given the environment variable "%s" is set to "%s"' % (env_var, val))
+    gparray = GpArray.initFromCatalog(dbconn.DbURL())
+    hosts = sorted(set(seg.getSegmentHostName() for seg in gparray.getDbList()
+                       if seg.getSegmentContentId() >= 0))
+    _set_remote_env(hosts, env_var, val)
+    if not hasattr(context, 'remote_env'):
+        context.remote_env = dict()
+    context.remote_env[env_var] = hosts
+    context.add_cleanup(_set_remote_env, hosts, env_var)
+
+
 @then('"{env_var}" environment variable should be restored')
 def impl(context, env_var):
     if not hasattr(context, 'orig_env'):
@@ -366,6 +397,9 @@ def impl(context, env_var):
 
     if env_var not in context.orig_env:
         raise Exception('%s can not be reset.' % env_var)
+
+    if env_var in getattr(context, 'remote_env', {}):
+        _set_remote_env(context.remote_env.pop(env_var), env_var)
 
     if context.orig_env[env_var] is None:
         del os.environ[env_var]
@@ -2844,10 +2878,16 @@ def impl(context, has, expected_file, hosts):
     all_segments = GpArray.initFromCatalog(dbconn.DbURL()).getDbList()
     all_segment_hosts = [seg.getSegmentHostName() for seg in all_segments if seg.getSegmentContentId() >= 0]
 
+    # Cloudberry: a recovery writes these logs only on the hosts of the
+    # segments it recovers.  On a single-host demo cluster that is every
+    # segment host, but not on a multi-host cluster, so for "all segment
+    # hosts" a file must be on at least one of them.  "has no" still checks
+    # every host, and so does an explicit host list.
+    any_host = (hosts == 'all segment hosts' and has == 'has')
     if hosts != 'all segment hosts':
         all_segment_hosts = [host for host in hosts.split(',')]
-    for seg_host in all_segment_hosts:
-        log_dir = "%s/gpAdminLogs" % os.path.expanduser("~")
+    log_dir = "%s/gpAdminLogs" % os.path.expanduser("~")
+    for seg_host in sorted(set(all_segment_hosts)):
         listdir_cmd = Command(name="list logfiles on host",
                               cmdStr="ls -l {}/{} | wc -l".format(log_dir, expected_file),
                               remoteHost=seg_host, ctxt=REMOTE)
@@ -2856,8 +2896,12 @@ def impl(context, has, expected_file, hosts):
         files_found = int(ls_outs)
         if files_found > 0 and (has == 'has no'):
             raise Exception("expected no {} files in {} on host {}, but found".format(expected_file, log_dir, seg_host))
-        if files_found == 0 and (has == 'has'):
+        if files_found > 0 and any_host:
+            return
+        if files_found == 0 and (has == 'has') and not any_host:
             raise Exception("expected {} files in {} on host {}, but not found".format(expected_file, log_dir, seg_host))
+    if any_host:
+        raise Exception("expected {} files in {} on a segment host, but found none".format(expected_file, log_dir))
 
 
 @given('"{filepath}" is copied to the install directory')
