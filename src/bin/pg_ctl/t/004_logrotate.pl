@@ -60,12 +60,16 @@ sub check_log_pattern
 }
 
 # Set up node with logging collector
+#
+# Cloudberry: log_destination is a defunct option, and the logging collector
+# writes one log file, in CSV format by default (gp_log_format), which
+# current_logfiles reports as "stderr".  There are no separate csvlog and
+# jsonlog files, so only the stderr entry is checked below.
 my $node = PostgreSQL::Test::Cluster->new('primary');
 $node->init();
 $node->append_conf(
 	'postgresql.conf', qq(
 logging_collector = on
-log_destination = 'stderr, csvlog, jsonlog'
 # these ensure stability of test results:
 log_rotation_age = 0
 lc_messages = 'C'
@@ -95,14 +99,10 @@ note "current_logfiles = $current_logfiles";
 
 like(
 	$current_logfiles,
-	qr|^stderr log/gpdb-.*log
-csvlog log/gpdb-.*csv
-jsonlog log/gpdb-.*json$|,
+	qr|^stderr log/gpdb-.*csv$|,
 	'current_logfiles is sane');
 
 check_log_pattern('stderr', $current_logfiles, 'division by zero', $node);
-check_log_pattern('csvlog', $current_logfiles, 'division by zero', $node);
-check_log_pattern('jsonlog', $current_logfiles, 'division by zero', $node);
 
 # Sleep 2 seconds and ask for log rotation; this should result in
 # output into a different log file name.
@@ -123,17 +123,13 @@ note "now current_logfiles = $new_current_logfiles";
 
 like(
 	$new_current_logfiles,
-	qr|^stderr log/gpdb-.*log
-csvlog log/gpdb-.*csv
-jsonlog log/gpdb-.*json$|,
+	qr|^stderr log/gpdb-.*csv$|,
 	'new current_logfiles is sane');
 
 # Verify that log output gets to this file, too
 $node->psql('postgres', 'fee fi fo fum');
 
 check_log_pattern('stderr', $new_current_logfiles, 'syntax error', $node);
-check_log_pattern('csvlog', $new_current_logfiles, 'syntax error', $node);
-check_log_pattern('jsonlog', $new_current_logfiles, 'syntax error', $node);
 
 $node->stop();
 
