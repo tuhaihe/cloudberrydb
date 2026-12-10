@@ -11,6 +11,7 @@
 #include "nodes/pg_list.h"
 #include "storage/buf_internals.h"
 #include "storage/bufmgr.h"
+#include "storage/smgr.h"
 #include "access/xlog.h"
 #include "access/xlogutils.h"
 
@@ -24,22 +25,26 @@ PG_FUNCTION_INFO_V1(invalidate_buffers);
 Datum
 invalidate_buffers(PG_FUNCTION_ARGS)
 {
-	SMgrRelation reln = (SMgrRelation) palloc(sizeof(SMgrRelationData));
-	RelFileLocatorBackend  rnodebackend;
-	ForkNumber forknum = MAIN_FORKNUM;
+	RelFileLocator rlocator;
+	SMgrRelation reln;
+	ForkNumber	forknum = MAIN_FORKNUM;
 	BlockNumber firstDelBlock = 0;
 
-	rnodebackend.locator.spcOid = PG_GETARG_OID(0);
-	rnodebackend.locator.dbOid  = PG_GETARG_OID(1);
-	rnodebackend.locator.relNumber = PG_GETARG_OID(2);
+	rlocator.spcOid = PG_GETARG_OID(0);
+	rlocator.dbOid = PG_GETARG_OID(1);
+	rlocator.relNumber = (RelFileNumber) PG_GETARG_INT64(2);
 
-	rnodebackend.backend = InvalidBackendId; /* not temporary/local */
-	Assert(!InRecovery); /* can't be used in recovery mode */
-	reln->smgr_rlocator = rnodebackend;
+	Assert(!InRecovery);		/* can't be used in recovery mode */
 
-	DropRelFileNodeBuffers(reln, &forknum, 1, &firstDelBlock);
-	pfree(reln);
+	/*
+	 * Cloudberry: PG16 renamed DropRelFileNodeBuffers() to
+	 * DropRelationBuffers() and RelFileNode to RelFileLocator.  Open the
+	 * relation through smgropen() so the SMgrRelation is fully initialized
+	 * (DropRelationBuffers() reads its cached fork sizes).  The test only
+	 * corrupts heap and index files, so the md storage manager is right.
+	 */
+	reln = smgropen(rlocator, InvalidBackendId, SMGR_MD, NULL);
+	DropRelationBuffers(reln, &forknum, 1, &firstDelBlock);
 
 	PG_RETURN_BOOL(true);
 }
-
