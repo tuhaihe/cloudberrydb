@@ -12,15 +12,20 @@
 -- bound into a particular opclass.  There's no SQL command for that,
 -- so fake it with a manual update on pg_depend.
 --
-DO LANGUAGE plpgsql
-$$
+-- Cloudberry: catalog DML needs allow_system_table_mods, and a plain UPDATE
+-- would change only the coordinator's pg_depend.  Run it in a helper
+-- function, first on the coordinator and then on every segment.
+--
+CREATE FUNCTION cube_upgrade_1_4_amproc_deps(pg_catalog.text)
+RETURNS SETOF pg_catalog.bool
+LANGUAGE plpgsql VOLATILE EXECUTE ON COORDINATOR
+SET search_path = pg_catalog, pg_temp
+SET allow_system_table_mods = true
+SET allow_segment_DML = true
+AS $$
 DECLARE
-  my_schema pg_catalog.text := pg_catalog.quote_ident(pg_catalog.current_schema());
-  old_path pg_catalog.text := pg_catalog.current_setting('search_path');
+  my_schema pg_catalog.text := pg_catalog.quote_ident($1);
 BEGIN
--- for safety, transiently set search_path to just pg_catalog+pg_temp
-PERFORM pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
-
 UPDATE pg_catalog.pg_depend
 SET deptype = 'a'
 WHERE classid = 'pg_catalog.pg_amproc'::pg_catalog.regclass
@@ -45,9 +50,14 @@ WHERE classid = 'pg_catalog.pg_amproc'::pg_catalog.regclass
   AND refclassid = 'pg_catalog.pg_opclass'::pg_catalog.regclass
   AND deptype = 'i';
 
-PERFORM pg_catalog.set_config('search_path', old_path, true);
+RETURN NEXT true;
 END
 $$;
+
+SELECT cube_upgrade_1_4_amproc_deps(pg_catalog.current_schema());
+ALTER FUNCTION cube_upgrade_1_4_amproc_deps(pg_catalog.text) EXECUTE ON ALL SEGMENTS;
+SELECT cube_upgrade_1_4_amproc_deps(pg_catalog.current_schema());
+DROP FUNCTION cube_upgrade_1_4_amproc_deps(pg_catalog.text);
 
 ALTER OPERATOR FAMILY gist_cube_ops USING gist drop function 3 (cube);
 ALTER EXTENSION cube DROP function g_cube_compress(pg_catalog.internal);
