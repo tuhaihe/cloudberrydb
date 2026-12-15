@@ -15,6 +15,7 @@ PGFILEDESC = "seg - line segment data type"
 HEADERS = segdata.h
 
 REGRESS = security seg
+REGRESS_OPTS = --init-file=$(top_srcdir)/src/test/regress/init_file
 
 EXTRA_CLEAN = y.tab.c y.tab.h
 

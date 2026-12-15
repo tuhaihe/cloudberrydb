@@ -1535,6 +1535,7 @@ SELECT cube(array[40,50,60], array[10,20,30])~>(-1);
 -- Load some example data and build the index
 --
 CREATE TABLE test_cube (c cube);
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause, and no column type is suitable for a distribution key. Creating a NULL policy entry.
 \copy test_cube from 'data/test_cube.data'
 CREATE INDEX test_cube_ix ON test_cube USING gist (c);
 SELECT * FROM test_cube WHERE c && '(3000,1000),(0,0)' ORDER BY c;
@@ -1562,13 +1563,16 @@ SELECT * FROM test_cube WHERE c && '(3000,1000),(0,0)' GROUP BY c ORDER BY c;
 SET enable_bitmapscan = false;
 EXPLAIN (COSTS OFF)
 SELECT c FROM test_cube WHERE c <@ '(3000,1000),(0,0)' ORDER BY c;
-                       QUERY PLAN                       
---------------------------------------------------------
- Sort
-   Sort Key: c
-   ->  Index Only Scan using test_cube_ix on test_cube
-         Index Cond: (c <@ '(3000, 1000),(0, 0)'::cube)
-(4 rows)
+                          QUERY PLAN                          
+--------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)
+   Merge Key: c
+   ->  Sort
+         Sort Key: c
+         ->  Index Only Scan using test_cube_ix on test_cube
+               Index Cond: (c <@ '(3000, 1000),(0, 0)'::cube)
+ Optimizer: Postgres query optimizer
+(7 rows)
 
 SELECT c FROM test_cube WHERE c <@ '(3000,1000),(0,0)' ORDER BY c;
             c            
@@ -1637,7 +1641,7 @@ SELECT c~>1, c FROM test_cube ORDER BY c~>1 LIMIT 15; -- ascending by left bound
       240 | (337, 455),(240, 359)
 (15 rows)
 
-SELECT c~>2, c FROM test_cube ORDER BY c~>2 LIMIT 15; -- ascending by right bound
+SELECT c~>2, c FROM test_cube ORDER BY c~>2, c LIMIT 15; -- ascending by right bound
  ?column? |             c             
 ----------+---------------------------
         0 | (0, 100000)
@@ -1651,8 +1655,8 @@ SELECT c~>2, c FROM test_cube ORDER BY c~>2 LIMIT 15; -- ascending by right boun
       167 | (167, 17214),(92, 17184)
       207 | (207, 40886),(179, 40879)
       259 | (259, 1850),(175, 1820)
-      270 | (270, 29508),(264, 29440)
       270 | (270, 32616),(226, 32607)
+      270 | (270, 29508),(264, 29440)
       288 | (288, 49588),(204, 49571)
       318 | (318, 31489),(235, 31404)
 (15 rows)
@@ -1832,7 +1836,7 @@ SELECT c~>1, c FROM test_cube ORDER BY c~>1 LIMIT 15; -- ascending by left bound
       240 | (337, 455),(240, 359)
 (15 rows)
 
-SELECT c~>2, c FROM test_cube ORDER BY c~>2 LIMIT 15; -- ascending by right bound
+SELECT c~>2, c FROM test_cube ORDER BY c~>2, c LIMIT 15; -- ascending by right bound
  ?column? |             c             
 ----------+---------------------------
         0 | (0, 100000)
@@ -1846,8 +1850,8 @@ SELECT c~>2, c FROM test_cube ORDER BY c~>2 LIMIT 15; -- ascending by right boun
       167 | (167, 17214),(92, 17184)
       207 | (207, 40886),(179, 40879)
       259 | (259, 1850),(175, 1820)
-      270 | (270, 29508),(264, 29440)
       270 | (270, 32616),(226, 32607)
+      270 | (270, 29508),(264, 29440)
       288 | (288, 49588),(204, 49571)
       318 | (318, 31489),(235, 31404)
 (15 rows)
@@ -1973,9 +1977,9 @@ SELECT c~>(-4), c FROM test_cube ORDER BY c~>(-4) LIMIT 15; -- descending by upp
 (15 rows)
 
 RESET enable_indexscan;
-
+-- Test that has all opclasses
 select opcname,amname from pg_opclass opc,  pg_am am  where am.oid=opc.opcmethod and opcintype='cube'::regtype;
-    opcname    | amname
+    opcname    | amname 
 ---------------+--------
  cube_ops      | btree
  gist_cube_ops | gist
