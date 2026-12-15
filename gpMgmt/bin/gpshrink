@@ -911,21 +911,41 @@ class gpshrink:
         self.statusLogger.set_status('SHRINK_PREPARE_DONE')
 
 
+    def _add_source_bytes(self, sql):
+        """
+        Cloudberry: wrap a status_detail query whose source_bytes is 0 so
+        that it reports the size of each table.  pg_relation_size() in the
+        target list of a catalog query makes the coordinator dispatch one
+        query per table, one after the other, which is slow with many
+        tables.  cbdb_relation_size() gets the sizes of all the tables with
+        one dispatch.  gpexpand does the same.
+        """
+        return """WITH s1 AS (%s),
+            sizes AS (
+                SELECT reloid, size
+                FROM pg_catalog.cbdb_relation_size(
+                    (SELECT array_agg(table_oid) FROM s1))
+            )
+            SELECT s1.dbname, s1.fq_name, s1.table_oid, s1.root_partition_oid,
+                s1.rank, s1.external_writable, s1.undone_status,
+                s1.shrink_started, s1.shrink_finished,
+                coalesce(sizes.size, 0) AS source_bytes
+            FROM s1 LEFT JOIN sizes ON s1.table_oid = sizes.reloid""" % sql
+
     def _populate_regular_tables(self, dbname):
         # FIXME: we process partition table as regular_table, because processing each leaf table 
         # like exapnd in shrink may result unsafe intermediate state and cannot roll back.
-        src_bytes_str = "0" if self.options.simple_progress else "pg_relation_size(quote_ident(n.nspname) || '.' || quote_ident(c.relname))"
         sql = """SELECT
-    current_database(),
+    current_database() as dbname,
     quote_ident(n.nspname) || '.' || quote_ident(c.relname) as fq_name,
-    c.oid as tableoid,
+    c.oid as table_oid,
     NULL as root_partition_oid,
     2 as rank,
     pe.writable is not null as external_writable,
     '%s' as undone_status,
     NULL as shrink_started,
     NULL as shrink_finished,
-    %s as source_bytes
+    0 as source_bytes
 FROM
     pg_class c
     JOIN pg_namespace n ON (c.relnamespace=n.oid)
@@ -936,7 +956,9 @@ WHERE
     NOT c.relispartition
     AND n.nspname != 'pg_bitmapindex'
     AND c.relpersistence != 't'
-                  """ % (undone_status, src_bytes_str)
+                  """ % undone_status
+        if not self.options.simple_progress:
+            sql = self._add_source_bytes(sql)
         self.logger.debug(sql)
         table_conn = self.connect_database(dbname)
 
