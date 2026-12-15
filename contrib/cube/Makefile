@@ -15,6 +15,7 @@ PGFILEDESC = "cube - multidimensional cube data type"
 HEADERS = cubedata.h
 
 REGRESS = cube cube_sci
+REGRESS_OPTS = --init-file=$(top_srcdir)/src/test/regress/init_file
 
 SHLIB_LINK += $(filter -lm, $(LIBS))
 

@@ -10,6 +10,12 @@ CREATE SCHEMA regress_seg_schema;
 
 CREATE FUNCTION regress_seg_schema.exfun(i int) RETURNS int AS $$
 BEGIN
+  -- Cloudberry: each segment evaluates the partition bound below again,
+  -- and a segment can't run DDL.  Do the work on the coordinator only.
+  IF pg_catalog.current_setting('gp_role') = 'execute' THEN
+    RETURN i;
+  END IF;
+
   CREATE EXTENSION seg VERSION '1.2';
 
   CREATE FUNCTION regress_seg_schema.compare(oid, regclass) RETURNS boolean AS
