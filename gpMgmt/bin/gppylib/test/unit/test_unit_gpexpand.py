@@ -165,6 +165,28 @@ class GpExpand(GpTestCase):
                                                                   "segments defined \n\nExiting...")
 
     #
+    # unit tests for the source_bytes of gpexpand.status_detail
+    #
+    def _populate_regular_tables_sql(self, simple_progress):
+        expander = Mock()
+        expander.options.simple_progress = simple_progress
+        expander._add_source_bytes = lambda sql: \
+            self.subject.gpexpand._add_source_bytes(expander, sql)
+        with patch('gpexpand.dbconn.execSQL') as m_exec, patch('gpexpand.os.unlink'):
+            self.subject.gpexpand._populate_regular_tables(expander, 'db')
+        return m_exec.call_args_list[0][0][1]
+
+    def test_populate_regular_tables_gets_sizes_with_one_dispatch(self):
+        sql = self._populate_regular_tables_sql(False)
+        self.assertIn('cbdb_relation_size', sql)
+        self.assertNotIn('pg_relation_size', sql)
+
+    def test_populate_regular_tables_skips_sizes_with_simple_progress(self):
+        sql = self._populate_regular_tables_sql(True)
+        self.assertNotIn('cbdb_relation_size', sql)
+        self.assertIn('0 as source_bytes', sql)
+
+    #
     # unit tests for interview_setup()
     #
     def test_user_aborts(self):
