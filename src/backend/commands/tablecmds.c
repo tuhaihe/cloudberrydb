@@ -1456,6 +1456,7 @@ DefineRelation(CreateStmt *stmt, char relkind, Oid ownerId,
 		Relation	parent,
 					defaultRel = NULL;
 		ParseNamespaceItem *nsitem;
+		List	   *saved_oid_assignments = NIL;
 
 		/* Already have strong enough lock on the parent */
 		parent = table_open(parentId, NoLock);
@@ -1508,7 +1509,27 @@ DefineRelation(CreateStmt *stmt, char relkind, Oid ownerId,
 											   NULL, false, false);
 		addNSItemToQuery(pstate, nsitem, false, true, true);
 
+		/*
+		 * Cloudberry: a function in the bound may dispatch commands of its
+		 * own.  Keep it away from the OIDs assigned so far, which must go out
+		 * with this statement.
+		 */
+		if (Gp_role == GP_ROLE_DISPATCH)
+			saved_oid_assignments = SaveOidAssignments();
+
 		bound = transformPartitionBound(pstate, parent, RelationGetPartitionKey(parent), stmt->partbound);
+
+		/*
+		 * Cloudberry: dispatch the transformed bound, so that the QEs store
+		 * the values computed here instead of evaluating the expressions
+		 * again.  Otherwise a volatile expression gives each segment a
+		 * different bound, and a function in the bound runs on the QEs too.
+		 */
+		if (Gp_role == GP_ROLE_DISPATCH)
+		{
+			RestoreOidAssignments(saved_oid_assignments);
+			stmt->partbound = bound;
+		}
 
 		/*
 		 * Check first that the new partition's bound is valid and does not
