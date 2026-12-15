@@ -6,13 +6,13 @@ include $(top_builddir)/src/Makefile.global
 
 # Apache Cloudberry specific changes to the targetlist:
 # tsearch2 is currently disabled due to test failures.
-# cube and the related earthdistance are disabled since GPDB define CUBE
-# as a keyword. lo is disabled since large objects aren't supported.
+# earthdistance is disabled since its installcheck is still a stub.
+# lo is disabled since large objects aren't supported.
 # adminpack is disabled since the functionality has been imported into
 # GPDB.
 
-# FIXME: installcheck for extension pageinspect, pg_visibility, postgres_fdw, 
-# seg, tsm_system_rows, tsm_system_time, xml2 is failed, which is also failed
+# FIXME: installcheck for extension pageinspect, pg_visibility, postgres_fdw,
+# tsm_system_rows, tsm_system_time, xml2 is failed, which is also failed
 # in gpdb. We'll fix it if we need these plugins to work properly.
 
 SUBDIRS = \
@@ -25,6 +25,7 @@ SUBDIRS = \
 		btree_gin	\
 		btree_gist	\
 		citext		\
+		cube		\
 		dblink		\
 		dict_int	\
 		dict_xsyn	\
