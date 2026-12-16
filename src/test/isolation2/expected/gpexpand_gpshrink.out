@@ -421,6 +421,23 @@ INSERT 100
 -- end_ignore
 (exited with code 0)
 
+-- foreign and external tables created on 4 segments must not stop the
+-- removal of the segments
+create readable external web table test_ext_r (a text) execute 'echo 1' format 'text';
+CREATE
+
+create writable external web table test_ext_w (a int) execute 'cat > /dev/null' format 'text';
+CREATE
+
+create foreign data wrapper test_fdw;
+CREATE
+
+create server test_fdw_server foreign data wrapper test_fdw options (mpp_execute 'all segments');
+CREATE
+
+create foreign table test_ft (a int) server test_fdw_server;
+CREATE
+
 !\retcode gpshrink -i /tmp/testexpand;
 -- start_ignore
 
@@ -549,10 +566,40 @@ select policytype, numsegments, distkey from gp_distribution_policy d, pg_class 
  p          | 3           | 1       
 (1 row)
 
+select c.relname, numsegments from gp_distribution_policy d, pg_class c where c.relname in ('test_ext_r', 'test_ext_w', 'test_ft') and c.oid=d.localoid;
+ relname    | numsegments 
+------------+-------------
+ test_ext_w | 3           
+(1 row)
+
+select count(*) from test_ext_r;
+ count 
+-------
+ 3     
+(1 row)
+
+insert into test_ext_w select i from generate_series(1,100) i;
+INSERT 100
+
 drop table test;
 DROP
 
 drop table test_new;
+DROP
+
+drop external table test_ext_r;
+DROP
+
+drop external table test_ext_w;
+DROP
+
+drop foreign table test_ft;
+DROP
+
+drop server test_fdw_server;
+DROP
+
+drop foreign data wrapper test_fdw;
 DROP
 
 !\retcode yes | gpexpand -c;

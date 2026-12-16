@@ -152,6 +152,18 @@ insert into test select i from generate_series(1,100) i;
 
 !\retcode gpexpand -i /tmp/testexpand;
 
+-- foreign and external tables created on 4 segments must not stop the
+-- removal of the segments
+create readable external web table test_ext_r (a text) execute 'echo 1' format 'text';
+
+create writable external web table test_ext_w (a int) execute 'cat > /dev/null' format 'text';
+
+create foreign data wrapper test_fdw;
+
+create server test_fdw_server foreign data wrapper test_fdw options (mpp_execute 'all segments');
+
+create foreign table test_ft (a int) server test_fdw_server;
+
 !\retcode gpshrink -i /tmp/testexpand;
 
 -- stop at the end time, before all tables are shrunk: a lock makes the
@@ -204,9 +216,25 @@ select count(*) from gp_segment_configuration;
 
 select policytype, numsegments, distkey from gp_distribution_policy d, pg_class c where c.relname='test' and  c.oid=d.localoid;
 
+select c.relname, numsegments from gp_distribution_policy d, pg_class c where c.relname in ('test_ext_r', 'test_ext_w', 'test_ft') and c.oid=d.localoid;
+
+select count(*) from test_ext_r;
+
+insert into test_ext_w select i from generate_series(1,100) i;
+
 drop table test;
 
 drop table test_new;
+
+drop external table test_ext_r;
+
+drop external table test_ext_w;
+
+drop foreign table test_ft;
+
+drop server test_fdw_server;
+
+drop foreign data wrapper test_fdw;
 
 !\retcode yes | gpexpand -c;
 

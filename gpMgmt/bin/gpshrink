@@ -1098,13 +1098,22 @@ WHERE
         db_list = catalog.getDatabaseList(conn)
         conn.close()
 
+        # Of the foreign tables, ALTER TABLE ... SHRINK TABLE changes
+        # numsegments only for writable external tables.  The policy of the
+        # other foreign tables (readable external tables, FDW tables)
+        # follows the cluster size and is not in gp_distribution_policy;
+        # skip them in case a policy row exists.  Directory tables are
+        # checked: their files are on the segments, but ALTER TABLE ...
+        # SHRINK TABLE rejects them.
         sql = """SELECT c.oid::pg_catalog.regclass::text, p.numsegments
                  FROM pg_catalog.gp_distribution_policy p
                  JOIN pg_catalog.pg_class c ON c.oid = p.localoid
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 LEFT JOIN pg_catalog.pg_exttable pe ON pe.reloid = c.oid
                  WHERE p.numsegments > %d
                  AND n.nspname != 'pg_bitmapindex'
                  AND c.relpersistence != 't'
+                 AND (c.relkind != 'f' OR pe.writable)
                  ORDER BY 1""" % self.size
 
         bad_tables = []
