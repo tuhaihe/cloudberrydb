@@ -912,6 +912,10 @@ class gpshrink:
 
 
     def _populate_regular_tables(self, dbname):
+        # Unlike gpexpand, do not exclude the gpshrink schema in the WHERE
+        # clause below.  gpshrink.status and gpshrink.status_detail have rows
+        # on the segments that are removed, so they must be shrunk too.
+        #
         # FIXME: we process partition table as regular_table, because processing each leaf table 
         # like exapnd in shrink may result unsafe intermediate state and cannot roll back.
         src_bytes_str = "0" if self.options.simple_progress else "pg_relation_size(quote_ident(n.nspname) || '.' || quote_ident(c.relname))"
@@ -1033,13 +1037,18 @@ WHERE
                 table_shrink_error = True
                 break
 
+        # The segments are removed only if all tables are shrunk.  A worker
+        # can stop without setting table_shrink_error (for example, if it
+        # cannot update status_detail), so also check status_detail.
+        unfinished = self.get_unfinished_table_count()
+
         if stoppedEarly:
             logger.info('End time reached.  Stopping shrink.')
             sql = "INSERT INTO gpshrink.status VALUES ( 'SHRINK STOPPED', '%s' ) " % (
                 shrinkStopped)
             dbconn.execSQL(self.conn, sql)
             logger.info('You can resume shrink by running gpshrink again')
-        elif table_shrink_error:
+        elif table_shrink_error or unfinished > 0:
             logger.warn('**************************************************')
             logger.warn('One or more tables failed to shrink successfully.')
             logger.warn('Please check the log file, correct the problem and')
@@ -1063,6 +1072,72 @@ WHERE
         self.conn.commit()
         self.conn.close()
         self.statusLogger.set_status('SHRINK_TABLE_DONE')
+
+        return not stoppedEarly and not table_shrink_error and unfinished == 0
+
+    def get_unfinished_table_count(self):
+        """Returns the number of tables in status_detail that are not
+        shrunk yet.  Rows of databases that no longer exist are ignored."""
+        sql = """SELECT count(*) FROM gpshrink.status_detail
+                 WHERE status NOT IN ('%s', '%s')
+                 AND dbname IN (SELECT datname FROM pg_catalog.pg_database)
+              """ % (done_status, does_not_exist_status)
+        unfinished = dbconn.querySingleton(self.conn, sql)
+        if unfinished > 0:
+            self.logger.info('%d tables are not shrunk yet' % unfinished)
+        return unfinished
+
+    def check_numsegments(self):
+        """Returns True if no table in any database has data on the
+        segments to remove.  Call it with the catalog locked, so that no
+        table can be created or changed until the segments are removed.
+
+        This catches tables that are not in status_detail, for example
+        tables created after the shrink setup."""
+        conn = dbconn.connect(self.dburl, encoding='UTF8')
+        db_list = catalog.getDatabaseList(conn)
+        conn.close()
+
+        sql = """SELECT c.oid::pg_catalog.regclass::text, p.numsegments
+                 FROM pg_catalog.gp_distribution_policy p
+                 JOIN pg_catalog.pg_class c ON c.oid = p.localoid
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE p.numsegments > %d
+                 AND n.nspname != 'pg_bitmapindex'
+                 AND c.relpersistence != 't'
+                 ORDER BY 1""" % self.size
+
+        bad_tables = []
+        for db in db_list:
+            dbname = db[0]
+            if dbname == 'template0':
+                continue
+            table_conn = self.connect_database(dbname)
+            try:
+                for (name, numsegments) in dbconn.query(table_conn, sql).fetchall():
+                    bad_tables.append('%s.%s (numsegments %d)' % (dbname, name, numsegments))
+            finally:
+                table_conn.close()
+
+        if bad_tables:
+            self.logger.error('%d tables still have data on the segments to remove:'
+                              % len(bad_tables))
+            for t in bad_tables[:20]:
+                self.logger.error('  %s' % t)
+            if len(bad_tables) > 20:
+                self.logger.error('  ...')
+            return False
+        return True
+
+    def mark_shrink_stopped(self):
+        """Records SHRINK STOPPED so that the next run resumes the shrink"""
+        conn = dbconn.connect(self.dburl, encoding='UTF8')
+        try:
+            sql = "INSERT INTO gpshrink.status VALUES ( 'SHRINK STOPPED', '%s' ) " % (
+                datetime.datetime.now())
+            dbconn.execSQL(conn, sql)
+        finally:
+            conn.close()
 
     def shutdown(self):
         """used if the script is closed abrubtly"""
@@ -1217,6 +1292,20 @@ class ShrinkTable():
 
         # check is atomic in python
         if not cancel_flag:
+            # ALTER TABLE ... SHRINK TABLE fails if the table is already on
+            # self.size segments or fewer.  This occurs if an earlier run
+            # shrank the table but did not mark it as completed (for
+            # example, -a ANALYZE was canceled at the end time), or if the
+            # table never had data on the segments to remove.  That is not a
+            # failure; if we count it as one, the segments are never removed.
+            policy_sql = ("SELECT numsegments FROM gp_distribution_policy "
+                          "WHERE localoid = %s" % self.table_oid)
+            row = dbconn.query(table_conn, policy_sql).fetchone()
+            if row is not None and row[0] <= self.size:
+                logger.info('%s.%s is already on %d segments or fewer' %
+                            (self.dbname, self.fq_name, self.size))
+                return True
+
             dbconn.execSQL(table_conn, sql)
             # the ALTER TABLE command requires a commit to execute
             table_conn.commit()
@@ -1464,8 +1553,18 @@ def main(options, args, parser):
             removeSegList = _gp_shrink.read_input_files()
             _gp_shrink.add_remove_segments(removeSegList)
             _gp_shrink.compute_shrink_size()
-            _gp_shrink.perform_shrink()
+            if not _gp_shrink.perform_shrink():
+                logger.error('Not all tables are shrunk, so the segments are not removed.')
+                logger.error('Run gpshrink again to finish the shrink.')
+                sys.exit(1)
             _gp_shrink.lock_catalog()
+            if not _gp_shrink.check_numsegments():
+                _gp_shrink.unlock_catalog()
+                _gp_shrink.mark_shrink_stopped()
+                logger.error('The segments are not removed.  Shrink the tables above with')
+                logger.error('ALTER TABLE ... SHRINK TABLE TO %d, then run gpshrink again.'
+                             % _gp_shrink.size)
+                sys.exit(1)
             _gp_shrink.update_original_segments()
             _gp_shrink.update_catalog_remove_segments()
             _gp_shrink.unlock_catalog()

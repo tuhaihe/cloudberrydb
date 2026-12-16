@@ -139,3 +139,77 @@ drop table test;
 !\retcode gpshrink -c;
 
 !\retcode rm -r /tmp/datadirs/;
+
+-- gpshrink must not remove the segments until all tables are shrunk
+!\retcode echo "localhost|localhost|7008|/tmp/datadirs/dbfast4/demoDataDir3|9|3|p
+localhost|localhost|7009|/tmp/datadirs/dbfast_mirror4/demoDataDir3|10|3|m" > /tmp/testexpand;
+
+create table test(a int);
+
+insert into test select i from generate_series(1,100) i;
+
+!\retcode gpexpand -i /tmp/testexpand;
+
+!\retcode gpexpand -i /tmp/testexpand;
+
+!\retcode gpshrink -i /tmp/testexpand;
+
+-- stop at the end time, before all tables are shrunk: a lock makes the
+-- shrink of table test wait until the end time
+1: begin;
+1: lock table test in access share mode;
+
+!\retcode gpshrink -i /tmp/testexpand -d 0:0:5;
+
+1: end;
+
+select count(*) from gp_segment_configuration;
+
+select count(*) from test;
+
+-- a table that fails to shrink
+alter table test rename to test_renamed;
+
+!\retcode gpshrink -i /tmp/testexpand;
+
+select count(*) from gp_segment_configuration;
+
+select policytype, numsegments, distkey from gp_distribution_policy d, pg_class c where c.relname='test_renamed' and  c.oid=d.localoid;
+
+select count(*) from test_renamed;
+
+alter table test_renamed rename to test;
+
+-- a table created after the shrink setup is not in gpshrink.status_detail
+create table test_new(a int);
+
+insert into test_new select i from generate_series(1,100) i;
+
+!\retcode gpshrink -i /tmp/testexpand;
+
+select count(*) from gp_segment_configuration;
+
+select policytype, numsegments, distkey from gp_distribution_policy d, pg_class c where c.relname='test_new' and  c.oid=d.localoid;
+
+alter table test_new shrink table to 3;
+
+-- now all tables are shrunk and the segments are removed
+!\retcode gpshrink -i /tmp/testexpand;
+
+select gp_segment_id, count(*) from test group by gp_segment_id;
+
+select gp_segment_id, count(*) from test_new group by gp_segment_id;
+
+select count(*) from gp_segment_configuration;
+
+select policytype, numsegments, distkey from gp_distribution_policy d, pg_class c where c.relname='test' and  c.oid=d.localoid;
+
+drop table test;
+
+drop table test_new;
+
+!\retcode yes | gpexpand -c;
+
+!\retcode gpshrink -c;
+
+!\retcode rm -r /tmp/datadirs/;
