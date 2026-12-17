@@ -279,6 +279,7 @@ jobs:
                                "contrib/indexscan:installcheck",
                                "contrib/pgcrypto:installcheck",
                                "contrib/pgstattuple:installcheck",
+                               "contrib/postgres_fdw:installcheck PG_REMOTE_BINDIR=/usr/bin",
                                "contrib/tablefunc:installcheck",
                                "contrib/try_convert:installcheck",
                                "contrib/unaccent:installcheck",
@@ -1628,6 +1629,22 @@ jobs:
             # it runs here rather than in every local build.
             echo "DATALAKE_TEST_S3_PAGINATION=1"
           } >> "${GITHUB_ENV}"
+
+      # contrib/postgres_fdw's gp2pg_postgres_fdw test reads from and writes
+      # to a plain PostgreSQL server, which its postgres_setup.bash starts
+      # from the binaries in PG_REMOTE_BINDIR.  The distribution's PostgreSQL
+      # 16 serves; its libpq is private, so it doesn't clash with Cloudberry's.
+      - name: Install PostgreSQL for postgres_fdw
+        if: success() && matrix.test == 'ic-contrib'
+        run: |
+          set -eo pipefail
+
+          . /etc/os-release
+          if [[ "${VERSION_ID%%.*}" -lt 10 ]]; then
+            dnf module enable -y postgresql:16
+          fi
+          dnf install -y --setopt=retries=10 postgresql-server
+          /usr/bin/postgres --version
 
       - name: "Run Tests: ${{ matrix.test }}"
         if: success()
