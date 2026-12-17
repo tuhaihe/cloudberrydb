@@ -4,30 +4,19 @@
 -- ===================================================================
 -- Create source tables and populate with data
 -- ===================================================================
-CREATE EXTENSION postgres_fdw;
-CREATE SERVER testserver1 FOREIGN DATA WRAPPER postgres_fdw;
+CREATE SCHEMA postgres_fdw_gp;
+set search_path=postgres_fdw_gp;
+CREATE EXTENSION IF NOT EXISTS postgres_fdw;
+NOTICE:  extension "postgres_fdw" already exists, skipping
 DO $d$
     BEGIN
         EXECUTE $$CREATE SERVER loopback FOREIGN DATA WRAPPER postgres_fdw
             OPTIONS (dbname '$$||current_database()||$$',
                      port '$$||current_setting('port')||$$'
             )$$;
-        EXECUTE $$CREATE SERVER loopback2 FOREIGN DATA WRAPPER postgres_fdw
-            OPTIONS (dbname '$$||current_database()||$$',
-                     port '$$||current_setting('port')||$$'
-            )$$;
-        EXECUTE $$CREATE SERVER loopback3 FOREIGN DATA WRAPPER postgres_fdw
-            OPTIONS (dbname '$$||current_database()||$$',
-                     port '$$||current_setting('port')||$$'
-            )$$;
     END;
 $d$;
-CREATE USER MAPPING FOR public SERVER testserver1
-	OPTIONS (user 'value', password 'value');
-CREATE USER MAPPING FOR CURRENT_USER SERVER loopback;
-CREATE USER MAPPING FOR CURRENT_USER SERVER loopback2;
-CREATE USER MAPPING FOR public SERVER loopback3;
-CREATE SCHEMA "S 1";
+CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER loopback;
 CREATE TABLE table_dist_rand
 (
 	f1 int,
@@ -104,6 +93,7 @@ EXPLAIN (VERBOSE, COSTS FALSE) SELECT * FROM gp_ft1;
    ->  Foreign Scan on postgres_fdw_gp.gp_ft1
          Output: f1, f2, f3
          Remote SQL: SELECT f1, f2, f3 FROM postgres_fdw_gp."GP 1"
+ Settings: optimizer = 'off'
  Optimizer: Postgres query optimizer
 (7 rows)
 
@@ -145,11 +135,12 @@ EXPLAIN (VERBOSE, COSTS FALSE) SELECT * FROM gp_ft1;
    ->  Foreign Scan on postgres_fdw_gp.gp_ft1
          Output: f1, f2, f3
          Remote SQL: SELECT f1, f2, f3 FROM postgres_fdw_gp."GP 1"
+ Settings: optimizer = 'off'
  Optimizer: Postgres query optimizer
-(6 rows)
+(7 rows)
 
 EXPLAIN (COSTS FALSE) INSERT INTO gp_ft1 SELECT * FROM table_dist_rand;
-             QUERY PLAN
+             QUERY PLAN              
 -------------------------------------
  Insert on gp_ft1
    ->  Seq Scan on table_dist_rand
@@ -947,13 +938,13 @@ SELECT * FROM postgres_fdw_gp."GP 1" ORDER BY f1;
 TRUNCATE TABLE postgres_fdw_gp."GP 1";
 -- Validate queries on different execution locations
 create table t1(a int, b int);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 create table t2(a int, b int);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 create table t3(a int, b int);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 CREATE FOREIGN TABLE gp_all (
 	a int,
@@ -968,7 +959,7 @@ CREATE FOREIGN TABLE gp_coord (
 	b int
 ) SERVER loopback OPTIONS (schema_name 'postgres_fdw_gp', table_name 't3', mpp_execute 'coordinator');
 create table part_mixed (a int, b int) partition by range (b);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 alter table part_mixed attach partition gp_all for values from (0) to (5);
 alter table part_mixed attach partition gp_any for values from (5) to (10);
@@ -976,10 +967,10 @@ alter table part_mixed attach partition gp_coord for values from (10) to (15);
 insert into part_mixed select i,i from generate_series(0,14)i;
 analyze part_mixed;
 explain select * from gp_all;
-                                      QUERY PLAN                                      
---------------------------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)  (cost=100.00..6227.00 rows=258300 width=8)
-   ->  Foreign Scan on gp_all  (cost=100.00..2783.00 rows=86100 width=8)
+                                    QUERY PLAN                                    
+----------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)  (cost=100.00..108.15 rows=450 width=8)
+   ->  Foreign Scan on gp_all  (cost=100.00..102.15 rows=150 width=8)
  Optimizer: Postgres query optimizer
 (3 rows)
 
@@ -991,11 +982,11 @@ select * from gp_all;
  4 | 4
  0 | 0
  1 | 1
+ 0 | 0
+ 1 | 1
  2 | 2
  3 | 3
  4 | 4
- 0 | 0
- 1 | 1
  2 | 2
  3 | 3
  4 | 4
@@ -1004,48 +995,48 @@ select * from gp_all;
 (15 rows)
 
 explain select * from gp_any;
-                            QUERY PLAN                            
-------------------------------------------------------------------
- Foreign Scan on gp_any  (cost=100.00..417.20 rows=10240 width=8)
+                          QUERY PLAN                          
+--------------------------------------------------------------
+ Foreign Scan on gp_any  (cost=100.00..102.15 rows=5 width=8)
  Optimizer: Postgres query optimizer
 (2 rows)
 
 select * from gp_any;
  a | b 
 ---+---
- 7 | 7
- 8 | 8
  5 | 5
  6 | 6
  9 | 9
+ 7 | 7
+ 8 | 8
 (5 rows)
 
 explain select * from gp_coord;
-                             QUERY PLAN                             
---------------------------------------------------------------------
- Foreign Scan on gp_coord  (cost=100.00..417.20 rows=10240 width=8)
+                           QUERY PLAN                           
+----------------------------------------------------------------
+ Foreign Scan on gp_coord  (cost=100.00..102.15 rows=5 width=8)
  Optimizer: Postgres query optimizer
 (2 rows)
 
 select * from gp_coord;
  a  | b  
 ----+----
- 12 | 12
  10 | 10
  11 | 11
  13 | 13
  14 | 14
+ 12 | 12
 (5 rows)
 
 -- validate partition with different execution locations
 explain select * from part_mixed;
-                                         QUERY PLAN                                         
---------------------------------------------------------------------------------------------
- Append  (cost=100.00..8455.30 rows=278780 width=8)
-   ->  Gather Motion 3:1  (slice1; segments: 3)  (cost=100.00..6227.00 rows=258300 width=8)
-         ->  Foreign Scan on gp_all  (cost=100.00..2783.00 rows=86100 width=8)
-   ->  Foreign Scan on gp_any  (cost=100.00..417.20 rows=10240 width=8)
-   ->  Foreign Scan on gp_coord  (cost=100.00..417.20 rows=10240 width=8)
+                                       QUERY PLAN                                        
+-----------------------------------------------------------------------------------------
+ Append  (cost=100.00..314.75 rows=460 width=8)
+   ->  Gather Motion 3:1  (slice1; segments: 3)  (cost=100.00..108.15 rows=450 width=8)
+         ->  Foreign Scan on gp_all part_mixed_1  (cost=100.00..102.15 rows=150 width=8)
+   ->  Foreign Scan on gp_any part_mixed_2  (cost=100.00..102.15 rows=5 width=8)
+   ->  Foreign Scan on gp_coord part_mixed_3  (cost=100.00..102.15 rows=5 width=8)
  Optimizer: Postgres query optimizer
 (6 rows)
 
@@ -1062,44 +1053,44 @@ select * from part_mixed;
   4 |  4
   0 |  0
   1 |  1
+  0 |  0
+  1 |  1
   2 |  2
   3 |  3
   4 |  4
-  0 |  0
-  1 |  1
+  7 |  7
+  8 |  8
   5 |  5
   6 |  6
   9 |  9
-  7 |  7
-  8 |  8
- 12 | 12
  10 | 10
  11 | 11
  13 | 13
  14 | 14
+ 12 | 12
 (25 rows)
 
 -- validate joins on different execution locations
 create table non_part (a int, b int);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 insert into non_part select i, i from generate_series(8,12)i;
 analyze non_part;
 explain select * from part_mixed join non_part on part_mixed.a=non_part.a;
-                                                  QUERY PLAN                                                  
---------------------------------------------------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)  (cost=779.75..499401.15 rows=9176538 width=16)
-   ->  Hash Join  (cost=779.75..377047.31 rows=3058846 width=16)
-         Hash Cond: (gp_all.a = non_part.a)
-         ->  Redistribute Motion 1:3  (slice2)  (cost=100.00..12172.37 rows=92927 width=8)
-               Hash Key: gp_all.a
-               ->  Append  (cost=100.00..8455.30 rows=278780 width=8)
-                     ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=100.00..6227.00 rows=258300 width=8)
-                           ->  Foreign Scan on gp_all  (cost=100.00..2783.00 rows=86100 width=8)
-                     ->  Foreign Scan on gp_any  (cost=100.00..417.20 rows=10240 width=8)
-                     ->  Foreign Scan on gp_coord  (cost=100.00..417.20 rows=10240 width=8)
-         ->  Hash  (cost=321.00..321.00 rows=28700 width=8)
-               ->  Seq Scan on non_part  (cost=0.00..321.00 rows=28700 width=8)
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)  (cost=101.04..322.45 rows=5 width=16)
+   ->  Hash Join  (cost=101.04..322.38 rows=2 width=16)
+         Hash Cond: (part_mixed.a = non_part.a)
+         ->  Redistribute Motion 1:3  (slice2)  (cost=100.00..320.88 rows=153 width=8)
+               Hash Key: part_mixed.a
+               ->  Append  (cost=100.00..314.75 rows=460 width=8)
+                     ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=100.00..108.15 rows=450 width=8)
+                           ->  Foreign Scan on gp_all part_mixed_1  (cost=100.00..102.15 rows=150 width=8)
+                     ->  Foreign Scan on gp_any part_mixed_2  (cost=100.00..102.15 rows=5 width=8)
+                     ->  Foreign Scan on gp_coord part_mixed_3  (cost=100.00..102.15 rows=5 width=8)
+         ->  Hash  (cost=1.02..1.02 rows=2 width=8)
+               ->  Seq Scan on non_part  (cost=0.00..1.02 rows=2 width=8)
  Optimizer: Postgres query optimizer
 (13 rows)
 
@@ -1114,33 +1105,26 @@ select * from part_mixed join non_part on part_mixed.a=non_part.a;
 (5 rows)
 
 explain select * from part_mixed left join non_part on part_mixed.a=non_part.a;
-                                                  QUERY PLAN                                                  
---------------------------------------------------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)  (cost=779.75..499401.15 rows=9176538 width=16)
-   ->  Hash Left Join  (cost=779.75..377047.31 rows=3058846 width=16)
-         Hash Cond: (gp_all.a = non_part.a)
-         ->  Redistribute Motion 1:3  (slice2)  (cost=100.00..12172.37 rows=92927 width=8)
-               Hash Key: gp_all.a
-               ->  Append  (cost=100.00..8455.30 rows=278780 width=8)
-                     ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=100.00..6227.00 rows=258300 width=8)
-                           ->  Foreign Scan on gp_all  (cost=100.00..2783.00 rows=86100 width=8)
-                     ->  Foreign Scan on gp_any  (cost=100.00..417.20 rows=10240 width=8)
-                     ->  Foreign Scan on gp_coord  (cost=100.00..417.20 rows=10240 width=8)
-         ->  Hash  (cost=321.00..321.00 rows=28700 width=8)
-               ->  Seq Scan on non_part  (cost=0.00..321.00 rows=28700 width=8)
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)  (cost=101.04..322.62 rows=15 width=16)
+   ->  Hash Left Join  (cost=101.04..322.42 rows=5 width=16)
+         Hash Cond: (part_mixed.a = non_part.a)
+         ->  Redistribute Motion 1:3  (slice2)  (cost=100.00..320.88 rows=153 width=8)
+               Hash Key: part_mixed.a
+               ->  Append  (cost=100.00..314.75 rows=460 width=8)
+                     ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=100.00..108.15 rows=450 width=8)
+                           ->  Foreign Scan on gp_all part_mixed_1  (cost=100.00..102.15 rows=150 width=8)
+                     ->  Foreign Scan on gp_any part_mixed_2  (cost=100.00..102.15 rows=5 width=8)
+                     ->  Foreign Scan on gp_coord part_mixed_3  (cost=100.00..102.15 rows=5 width=8)
+         ->  Hash  (cost=1.02..1.02 rows=2 width=8)
+               ->  Seq Scan on non_part  (cost=0.00..1.02 rows=2 width=8)
  Optimizer: Postgres query optimizer
 (13 rows)
 
 select * from part_mixed left join non_part on part_mixed.a=non_part.a;
  a  | b  | a  | b  
 ----+----+----+----
-  5 |  5 |    |   
-  6 |  6 |    |   
-  9 |  9 |  9 |  9
- 10 | 10 | 10 | 10
- 11 | 11 | 11 | 11
- 13 | 13 |    |   
- 14 | 14 |    |   
   2 |  2 |    |   
   3 |  3 |    |   
   4 |  4 |    |   
@@ -1159,33 +1143,40 @@ select * from part_mixed left join non_part on part_mixed.a=non_part.a;
   0 |  0 |    |   
   1 |  1 |    |   
  12 | 12 | 12 | 12
+  5 |  5 |    |   
+  6 |  6 |    |   
+  9 |  9 |  9 |  9
+ 10 | 10 | 10 | 10
+ 11 | 11 | 11 | 11
+ 13 | 13 |    |   
+ 14 | 14 |    |   
 (25 rows)
 
 explain select * from part_mixed right join non_part on part_mixed.a=non_part.a;
-                                                  QUERY PLAN                                                  
---------------------------------------------------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)  (cost=779.75..499401.15 rows=9176538 width=16)
-   ->  Hash Right Join  (cost=779.75..377047.31 rows=3058846 width=16)
-         Hash Cond: (gp_all.a = non_part.a)
-         ->  Redistribute Motion 1:3  (slice2)  (cost=100.00..12172.37 rows=92927 width=8)
-               Hash Key: gp_all.a
-               ->  Append  (cost=100.00..8455.30 rows=278780 width=8)
-                     ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=100.00..6227.00 rows=258300 width=8)
-                           ->  Foreign Scan on gp_all  (cost=100.00..2783.00 rows=86100 width=8)
-                     ->  Foreign Scan on gp_any  (cost=100.00..417.20 rows=10240 width=8)
-                     ->  Foreign Scan on gp_coord  (cost=100.00..417.20 rows=10240 width=8)
-         ->  Hash  (cost=321.00..321.00 rows=28700 width=8)
-               ->  Seq Scan on non_part  (cost=0.00..321.00 rows=28700 width=8)
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)  (cost=101.04..322.45 rows=5 width=16)
+   ->  Hash Right Join  (cost=101.04..322.38 rows=2 width=16)
+         Hash Cond: (part_mixed.a = non_part.a)
+         ->  Redistribute Motion 1:3  (slice2)  (cost=100.00..320.88 rows=153 width=8)
+               Hash Key: part_mixed.a
+               ->  Append  (cost=100.00..314.75 rows=460 width=8)
+                     ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=100.00..108.15 rows=450 width=8)
+                           ->  Foreign Scan on gp_all part_mixed_1  (cost=100.00..102.15 rows=150 width=8)
+                     ->  Foreign Scan on gp_any part_mixed_2  (cost=100.00..102.15 rows=5 width=8)
+                     ->  Foreign Scan on gp_coord part_mixed_3  (cost=100.00..102.15 rows=5 width=8)
+         ->  Hash  (cost=1.02..1.02 rows=2 width=8)
+               ->  Seq Scan on non_part  (cost=0.00..1.02 rows=2 width=8)
  Optimizer: Postgres query optimizer
 (13 rows)
 
 select * from part_mixed right join non_part on part_mixed.a=non_part.a;
  a  | b  | a  | b  
 ----+----+----+----
+  8 |  8 |  8 |  8
   9 |  9 |  9 |  9
  10 | 10 | 10 | 10
  11 | 11 | 11 | 11
-  8 |  8 |  8 |  8
  12 | 12 | 12 | 12
 (5 rows)
 
@@ -1205,8 +1196,8 @@ explain select * from gp_any, table_dist_int where gp_any.a=table_dist_int.f1;
 select * from gp_any, table_dist_int where gp_any.a=table_dist_int.f1;
  a | b | f1 | f2 | f3 
 ---+---+----+----+----
- 7 | 7 |  7 | g  | gg
  8 | 8 |  8 | h  | hh
+ 7 | 7 |  7 | g  | gg
  5 | 5 |  5 | e  | ee
  6 | 6 |  6 | f  | ff
  9 | 9 |  9 | i  | ii
@@ -1229,14 +1220,14 @@ select * from gp_any, table_dist_repl where gp_any.a=table_dist_repl.f1;
  a | b | f1 | f2 | f3 
 ---+---+----+----+----
  5 | 5 |  5 | e  | ee
- 7 | 7 |  7 | g  | gg
  8 | 8 |  8 | h  | hh
  6 | 6 |  6 | f  | ff
+ 7 | 7 |  7 | g  | gg
  9 | 9 |  9 | i  | ii
 (5 rows)
 
 create table part_mixed_dpe(a int, b int) partition by range(b);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 alter table part_mixed detach partition gp_any;
 alter table part_mixed_dpe attach partition gp_any for values from (5) to (10);
@@ -1247,8 +1238,8 @@ explain select * from part_mixed_dpe, non_part where part_mixed_dpe.b=non_part.b
 ------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)  (cost=101.04..103.61 rows=5 width=16)
    ->  Hash Join  (cost=101.04..103.55 rows=2 width=16)
-         Hash Cond: (gp_any.b = non_part.b)
-         ->  Foreign Scan on gp_any  (cost=100.00..102.45 rows=15 width=8)
+         Hash Cond: (part_mixed_dpe.b = non_part.b)
+         ->  Foreign Scan on gp_any part_mixed_dpe  (cost=100.00..102.45 rows=15 width=8)
          ->  Hash  (cost=1.02..1.02 rows=2 width=8)
                ->  Partition Selector (selector id: $0)  (cost=0.00..1.02 rows=2 width=8)
                      ->  Seq Scan on non_part  (cost=0.00..1.02 rows=2 width=8)
@@ -1258,24 +1249,28 @@ explain select * from part_mixed_dpe, non_part where part_mixed_dpe.b=non_part.b
 select * from part_mixed_dpe, non_part where part_mixed_dpe.b=non_part.b;
  a | b | a | b 
 ---+---+---+---
- 8 | 8 | 8 | 8
  9 | 9 | 9 | 9
+ 8 | 8 | 8 | 8
 (2 rows)
 
 -- compare difference plans among when mpp_execute set to 'all segments', 'coordinator' and 'any'
 explain (costs false) update t1 set b = b + 1 where b in (select a from gp_all where gp_all.a > 10);
-                          QUERY PLAN                           
----------------------------------------------------------------
+                                  QUERY PLAN                                  
+------------------------------------------------------------------------------
  Update on t1
-   ->  Hash Semi Join
+   ->  Hash Join
          Hash Cond: (t1.b = gp_all.a)
          ->  Seq Scan on t1
                Filter: (b > 10)
          ->  Hash
                ->  Broadcast Motion 3:3  (slice1; segments: 3)
-                     ->  Foreign Scan on gp_all
+                     ->  HashAggregate
+                           Group Key: gp_all.a
+                           ->  Redistribute Motion 3:3  (slice2; segments: 3)
+                                 Hash Key: gp_all.a
+                                 ->  Foreign Scan on gp_all
  Optimizer: Postgres query optimizer
-(9 rows)
+(13 rows)
 
 explain (costs false) update t1 set b = b + 1 where b in (select a from gp_any where gp_any.a > 10);
                 QUERY PLAN                
@@ -1337,27 +1332,27 @@ ALTER TABLE sub_part_1_prt_1 EXCHANGE PARTITION for(1) WITH TABLE sub_part_1_prt
 ALTER TABLE sub_part_1_prt_1 EXCHANGE PARTITION for(2) WITH TABLE sub_part_1_prt_1_2_prt_two_foreign;
 -- explain with ORCA should fall back to planner, rather than raise ERROR
 explain select * from sub_part;
-                                         QUERY PLAN                                          
----------------------------------------------------------------------------------------------
+                                               QUERY PLAN                                                
+---------------------------------------------------------------------------------------------------------
  Append  (cost=100.00..14631.81 rows=641404 width=12)
-   ->  Foreign Scan on sub_part_1_prt_1_2_prt_one  (cost=100.00..383.06 rows=9102 width=12)
-   ->  Foreign Scan on sub_part_1_prt_1_2_prt_two  (cost=100.00..383.06 rows=9102 width=12)
+   ->  Foreign Scan on sub_part_1_prt_1_2_prt_one sub_part_1  (cost=100.00..383.06 rows=9102 width=12)
+   ->  Foreign Scan on sub_part_1_prt_1_2_prt_two sub_part_2  (cost=100.00..383.06 rows=9102 width=12)
    ->  Gather Motion 3:1  (slice1; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_2_2_prt_one  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_2_2_prt_one sub_part_3  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice2; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_2_2_prt_two  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_2_2_prt_two sub_part_4  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice3; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_3_2_prt_one  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_3_2_prt_one sub_part_5  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice4; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_3_2_prt_two  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_3_2_prt_two sub_part_6  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice5; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_4_2_prt_one  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_4_2_prt_one sub_part_7  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice6; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_4_2_prt_two  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_4_2_prt_two sub_part_8  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice7; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_5_2_prt_one  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_5_2_prt_one sub_part_9  (cost=0.00..293.67 rows=25967 width=12)
    ->  Gather Motion 3:1  (slice8; segments: 3)  (cost=0.00..1332.33 rows=77900 width=12)
-         ->  Seq Scan on sub_part_1_prt_5_2_prt_two  (cost=0.00..293.67 rows=25967 width=12)
+         ->  Seq Scan on sub_part_1_prt_5_2_prt_two sub_part_10  (cost=0.00..293.67 rows=25967 width=12)
  Optimizer: Postgres query optimizer
 (20 rows)
 
@@ -1468,13 +1463,15 @@ select pg_reload_conf();
 
 \c postgres
 create user u16219 password '123456';
+NOTICE:  resource queue required -- using default resource queue "pg_default"
 create database database_16219;
 \c database_16219
 create extension postgres_fdw;
 grant usage on FOREIGN DATA WRAPPER postgres_fdw to public;
+grant create on schema public to u16219;
 set role u16219;
 create table t1 (a int, b int);
-NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Greenplum Database data distribution key for this table.
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause -- Using column named 'a' as the Apache Cloudberry data distribution key for this table.
 HINT:  The 'DISTRIBUTED BY' clause determines the distribution of data. Make sure column(s) chosen are the optimal data distribution key to minimize skew.
 insert into t1 values(generate_series(1,10),generate_series(11,20));
 DO $d$
