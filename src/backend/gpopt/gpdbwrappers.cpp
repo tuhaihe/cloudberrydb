@@ -2607,6 +2607,18 @@ gpdb::GetForeignServerId(Oid reloid)
 	return 0;
 }
 
+// does the foreign table have a server per segment (ADD FOREIGN SEGMENT)?
+bool
+gpdb::HasForeignSegments(Oid reloid)
+{
+	GP_WRAP_START;
+	{
+		return NIL != GetForeignServerSegsByRelId(reloid);
+	}
+	GP_WRAP_END;
+	return false;
+}
+
 int16
 gpdb::GetAppendOnlySegmentFilesCount(Relation rel)
 {

@@ -1595,6 +1595,12 @@ AddForeignSeg(AddForeignSegStmt *stmt)
 										fdw->fdwvalidator);
 	InsertForeignTableSeg(relid, server->serverid, ftoptions);
 
+	/*
+	 * Cloudberry: the table's number of segments and GPORCA's metadata for
+	 * it depend on its foreign segments, so make them be computed again.
+	 */
+	CacheInvalidateRelcacheByRelid(relid);
+
 	if (Gp_role == GP_ROLE_DISPATCH)
 	{
 		CdbDispatchUtilityStatement((Node *) stmt,

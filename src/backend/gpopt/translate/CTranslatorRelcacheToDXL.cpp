@@ -800,6 +800,19 @@ CTranslatorRelcacheToDXL::GetDistributionFromForeignRelExecLocation(
 			dist = IMDRelation::EreldistrUniversal;
 			break;
 		case FTEXECLOCATION_ALL_SEGMENTS:
+			// Cloudberry: GPORCA scans the table on every segment of the
+			// cluster.  The planner scans it only on the first num_segments
+			// segments, and with ADD FOREIGN SEGMENT each of them reads its
+			// own server.  GPORCA models neither and would return duplicated
+			// rows, so fall back to the planner.
+			if (ft->num_segments != gpdb::GetGPSegmentCount() ||
+				gpdb::HasForeignSegments(ft->relid))
+			{
+				GPOS_RAISE(
+					gpdxl::ExmaMD, gpdxl::ExmiMDObjUnsupported,
+					GPOS_WSZ_LIT(
+						"Foreign tables with num_segments or foreign segments"));
+			}
 			dist = IMDRelation::EreldistrRandom;
 			break;
 		default:

@@ -58,6 +58,10 @@ CREATE FOREIGN TABLE fs1 (
     SERVER mpps1
     OPTIONS (schema_name 'public', table_name 't1', mpp_execute 'all segments');
 
+-- Without foreign segments, the table is scanned on every segment.  Planning
+-- it here also checks that the plans below see the foreign segments added.
+explain (costs off) select * from fs1;
+
 ADD FOREIGN SEGMENT FROM SERVER mpps1 INTO fs1;
 
 explain (costs off) select * from fs1;

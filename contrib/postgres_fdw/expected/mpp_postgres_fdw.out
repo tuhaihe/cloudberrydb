@@ -61,6 +61,16 @@ CREATE FOREIGN TABLE fs1 (
     )
     SERVER mpps1
     OPTIONS (schema_name 'public', table_name 't1', mpp_execute 'all segments');
+-- Without foreign segments, the table is scanned on every segment.  Planning
+-- it here also checks that the plans below see the foreign segments added.
+explain (costs off) select * from fs1;
+                QUERY PLAN                
+------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)
+   ->  Foreign Scan on fs1
+ Optimizer: Postgres query optimizer
+(3 rows)
+
 ADD FOREIGN SEGMENT FROM SERVER mpps1 INTO fs1;
 explain (costs off) select * from fs1;
                 QUERY PLAN                
