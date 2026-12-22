@@ -1246,9 +1246,26 @@ CLEANUP_ETCD() {
     local etcd_namespace=`RETRIVE_ETCD_CONFIG_VAL $ETCD_NAMESPACE`
     local etcd_endpoints=`RETRIVE_ETCD_CONFIG_VAL $ETCD_ENDPOINTS`
     if [ \( ! "$etcd_account_id" = "" \) -a \( ! "$etcd_cluster_id" = "" \) -a \( ! "$etcd_namespace" = "" \) -a \( ! "$etcd_endpoints" = "" \) ];then
-	local etcd_key="/cbdb/fts/default/$etcd_account_id/$etcd_cluster_id/$etcd_namespace/fts_dump_file_key"
-	etcd_cleanup_res=`export ETCDCTL_API=3;etcdctl --endpoints=$etcd_endpoints del $etcd_key`
-	if [ "$etcd_cleanup_res" = "1" ]; then
+	# Cloudberry: the same key as in generateGPSegConfigKey()
+	local etcd_key="/cbdb/fts/$etcd_namespace/$etcd_account_id/$etcd_cluster_id/fts_dump_file_key"
+	# Cloudberry: an earlier cluster may still need this configuration, if it has
+	# the same IDs, so keep a copy.
+	local etcd_old_config
+	etcd_old_config=`export ETCDCTL_API=3;etcdctl --endpoints=$etcd_endpoints get --print-value-only $etcd_key 2>>"$LOG_FILE"`
+	if [ $? -ne 0 ]; then
+		ERROR_EXIT "[FATAL]: Failed to read key $etcd_key from ETCD"
+	fi
+	if [ -n "$etcd_old_config" ]; then
+		local etcd_backup="`dirname "$LOG_FILE"`"/gp_segment_configuration_`date +%Y%m%d_%H%M%S`_$$
+		if ! echo "$etcd_old_config" > "$etcd_backup"; then
+			ERROR_EXIT "[FATAL]: Failed to write the old segment configuration to $etcd_backup"
+		fi
+		LOG_MSG "[WARN]:-ETCD has the segment configuration of an earlier cluster with the same IDs, removing it" 1
+		LOG_MSG "[WARN]:-If that cluster is still needed, stop the new one and restore it with:" 1
+		LOG_MSG "[WARN]:-gpfts -F $ETCD_CONFIG_FILE_PATH -W 1 -L $etcd_backup" 1
+	fi
+	etcd_cleanup_res=`export ETCDCTL_API=3;etcdctl --endpoints=$etcd_endpoints del $etcd_key 2>&1`
+	if [ $? -ne 0 ]; then
 		ERROR_EXIT "[FATAL]: ETCD HOST key cleanup failed with key: $etcd_key, result: $etcd_cleanup_res"
 	fi
     else
