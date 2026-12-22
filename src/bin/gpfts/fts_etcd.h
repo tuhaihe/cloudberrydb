@@ -5,6 +5,7 @@
 
 #include "postgres_fe.h"
 #include "utils/etcd.h"
+#include <pthread.h>
 #include <stddef.h>
 
 #define FTS_HA_DEFAULT_TTL 10
@@ -12,6 +13,8 @@
 #define FTS_HA_BACKOFF_TIMEOUT 30
 #define FTS_KEY_DEFAULT_TIMEOUT 60*60*24*100
 #define FTS_HA_LOCK_LEASE_TIMEOUT_DEFAULT 30
+
+extern pthread_mutex_t etcd_update_lock;
 
 extern bool initETCD(char *etcd_endpoints, const char *etcd_namespace, const char *etcd_account_id, const char *etcd_cluster_id);
 extern void destoryETCD(void);

@@ -15,6 +15,14 @@ static int fts_etcd_endpoints_num = 0;
 static char *fts_standby_promote_ready_key=NULL;
 extern const char *progname;
 
+/*
+ * Cloudberry: serializes the use of the etcd connection by the main thread and
+ * the thread that renews the lease of the FTS lock.  Hold it only for a
+ * request to etcd, and not for a whole probe round: a round can take longer
+ * than the lease lasts, for example when a primary does not respond.
+ */
+pthread_mutex_t etcd_update_lock = PTHREAD_MUTEX_INITIALIZER;
+
 bool
 initETCD(char *etcd_endpoints, const char *etcd_namespace, const char *etcd_account_id, const char *etcd_cluster_id)
 {
@@ -59,13 +67,23 @@ destoryETCD(void)
 int
 readFTSDumpFromETCD(char ** value)
 {
-    return etcdlib_get(etcdlib, fts_dump_file_key, value, NULL);
+    int res;
+
+    pthread_mutex_lock(&etcd_update_lock);
+    res = etcdlib_get(etcdlib, fts_dump_file_key, value, NULL);
+    pthread_mutex_unlock(&etcd_update_lock);
+    return res;
 }
 
 int
 writeFTSDumpFromETCD(char * value)
 {
-    return etcdlib_set(etcdlib, fts_dump_file_key, value, 0, false);
+    int res;
+
+    pthread_mutex_lock(&etcd_update_lock);
+    res = etcdlib_set(etcdlib, fts_dump_file_key, value, 0, false);
+    pthread_mutex_unlock(&etcd_update_lock);
+    return res;
 }
 
 int
@@ -74,6 +92,7 @@ delFTSInfoFromETCD(void)
     return etcdlib_del(etcdlib, fts_dump_file_key);
 }
 
+/* The caller holds etcd_update_lock. */
 int
 renewFTSLeaseFromETCD(long long lease, int timeout)
 {

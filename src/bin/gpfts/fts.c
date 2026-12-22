@@ -122,7 +122,6 @@ static bool skip_fts_probe = false;
 static int global_total_dbs = 0;
 static CdbComponentDatabases *cdb_component_dbs = NULL;
 static GpSegConfigEntry *entry_config = NULL;
-static pthread_mutex_t etcd_update_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int warp_call_i = -1;
 static char * warp_local_fts_file;
@@ -163,23 +162,23 @@ FTSRenewLease(void *lease)
 	while (true)
 	{
 		rc_lock = FtsLeaseTimedLock(fts_ha_lock_lease_timeout*2);
-		if (rc_lock != 0 && !fts_standalone_enabled)
+		if (rc_lock != 0)
 		{
 			cbdb_log_fatal("FTSRenewLease failed to get fts etcd lock with rc: %d.", rc_lock);
-			exit(-1);
+			if (!fts_standalone_enabled)
+				exit(-1);
+			/* The other thread still uses the etcd connection. */
+			continue;
 		}
 		rc = renewFTSLeaseFromETCD(*(long long *)lease, fts_ha_lock_lease_timeout);
-		pthread_mutex_unlock(&etcd_update_lock);
 		if (rc != 0)
 		{
-			rc_lock = FtsLeaseTimedLock(fts_ha_lock_lease_timeout*2);
+			/* Keep the mutex: another gpfts may have the FTS lock by now. */
 			cbdb_log_fatal("FTSRenewLease failed to renew lease for FTS lock rc: %d and force to exit fts process!", rc);
 			exit(-1);
-			if (rc_lock)
-				pthread_mutex_unlock(&etcd_update_lock);
 		}
-		else
-			cbdb_log_info("FTSRenewLease successfully to renew lease for FTS lock.");
+		pthread_mutex_unlock(&etcd_update_lock);
+		cbdb_log_info("FTSRenewLease successfully to renew lease for FTS lock.");
 
 		sleep(FTS_ETCD_LEASE_PROBE);
 	}
@@ -849,7 +848,6 @@ void FtsLoop(fts_config * context_config)
 		{
 			fts_init_completed = true;
 			probe_start_time = time(NULL);
-			pthread_mutex_lock(&etcd_update_lock);
 			skip_current_round = initCdbComponentInfosAndUpdateStatus();
 
 			if (skip_current_round)
@@ -863,7 +861,6 @@ void FtsLoop(fts_config * context_config)
 			}
 
 			cleanCdbComponentInfos();
-			pthread_mutex_unlock(&etcd_update_lock);
 
 			if (unlikely(context_config->one_round))
 				return;
