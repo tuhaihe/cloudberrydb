@@ -2433,8 +2433,12 @@ readGpSegConfig(char * buff, int *total_dbs)
 	return configs;
 }
 
-GpSegConfigEntry *
-readGpSegConfigFromETCD(int *total_dbs, bool allow_null)
+/*
+ * Returns NULL if etcd has no segment configuration and missing_ok is set, or
+ * if it cannot be read and error_ok is set.
+ */
+static GpSegConfigEntry *
+readGpSegConfigFromETCDExtended(int *total_dbs, bool missing_ok, bool error_ok)
 {
 	char *buff = NULL;
 	char *buff_cpy = NULL;
@@ -2451,7 +2455,8 @@ readGpSegConfigFromETCD(int *total_dbs, bool allow_null)
 		rc = etcdlib_get(etcdlib, fts_dump_file_key, &buff, NULL);
 		if (rc != 0)
 		{
-			if (buff == NULL && allow_null)
+			if (buff == NULL &&
+				(rc == ETCDLIB_RC_KEY_NOT_FOUND ? missing_ok : error_ok))
 			{
 				*total_dbs = 0;
 				return configs;
@@ -2485,6 +2490,12 @@ readGpSegConfigFromETCD(int *total_dbs, bool allow_null)
 	
 	pfree(buff);
 	return configs;
+}
+
+GpSegConfigEntry *
+readGpSegConfigFromETCD(int *total_dbs, bool allow_null)
+{
+	return readGpSegConfigFromETCDExtended(total_dbs, allow_null, allow_null);
 }
 
 void
@@ -2547,7 +2558,11 @@ addSegment(GpSegConfigEntry *new_segment_information)
 	etcdlib = get_etcdlib();
 	rel = heap_open(RelnameGetRelid(GpSegmentConfigRelationName), AccessShareLock);
 
-	configs = readGpSegConfigFromETCD(&total_dbs, true);
+	/*
+	 * Cloudberry: the first segment finds no configuration.  But if etcd fails,
+	 * do not go on, because that would drop all other segments.
+	 */
+	configs = readGpSegConfigFromETCDExtended(&total_dbs, true, false);
 
 	buff = palloc0(SEGMENT_CONFIGURATION_ONE_LINE_LENGTH * (total_dbs + 1));
 	buff_ptr = buff;
