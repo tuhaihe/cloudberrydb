@@ -47,6 +47,8 @@
 name: External FTS
 
 on:
+  push:
+    branches: ['ci-verify-external-fts*']
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
@@ -133,6 +135,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [ -e ../cloudberry ] || ln -s "$(basename "$PWD")" ../cloudberry
           su - gpadmin -c "/tmp/init_system.sh"
           mkdir -p build-logs
           chown -R gpadmin:gpadmin .
@@ -233,6 +236,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [ -e ../cloudberry ] || ln -s "$(basename "$PWD")" ../cloudberry
           su - gpadmin -c "/tmp/init_system.sh"
           mkdir -p build-logs
           chown -R gpadmin:gpadmin .
