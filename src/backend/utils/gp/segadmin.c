@@ -812,9 +812,7 @@ gp_rewrite_segments_info(PG_FUNCTION_ARGS)
 		PG_RETURN_BOOL(true);
 	}
 
-	rewriteSegments(content, false);
-
-	PG_RETURN_BOOL(true);
+	PG_RETURN_BOOL(rewriteSegments(content, false));
 #endif
 }
 
