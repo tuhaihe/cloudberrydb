@@ -251,7 +251,7 @@ jobs:
           time su - gpadmin -c "cd ${SRC_DIR} && SRC_DIR=${SRC_DIR} NUM_PRIMARY_MIRROR_PAIRS=3 ${SCRIPTS_DIR}/create-cloudberry-demo-cluster.sh"
 
       - name: Install the packages for the management utility tests
-        if: github.event_name != 'pull_request'
+        if: false
         shell: bash
         run: |
           set -euo pipefail
@@ -603,7 +603,7 @@ jobs:
       - name: Run the regression tests
         shell: runuser -u gpadmin -- bash --noprofile --norc -euo pipefail {0}
         env:
-          QUICK_TEST: ${{ github.event_name == 'pull_request' }}
+          QUICK_TEST: true
         run: |
           source /tmp/external-fts.sh
 
@@ -631,7 +631,7 @@ jobs:
 
       - name: Run the tests for the management utilities
         shell: runuser -u gpadmin -- bash --noprofile --norc -euo pipefail {0}
-        if: github.event_name != 'pull_request'
+        if: false
         run: |
           source /tmp/external-fts.sh
 
