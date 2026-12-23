@@ -239,6 +239,19 @@ performRequest(CURL **curl, char *url, request_t request, void *reqData, void *r
         *curl = NULL;
     }
 
+    /*
+     * Cloudberry: a member that lost contact with the rest of the etcd cluster
+     * still answers, with an error like 503.  Report it as a failure, so that
+     * the caller tries another endpoint.
+     */
+    if (res == CURLE_OK) {
+        long status = 0;
+
+        curl_easy_getinfo(*curl, CURLINFO_RESPONSE_CODE, &status);
+        if (status >= 500)
+            res = CURLE_HTTP_RETURNED_ERROR;
+    }
+
     return res;
 }
 
