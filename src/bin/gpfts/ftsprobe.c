@@ -1156,6 +1156,109 @@ execWithTimeout(PGconn *conn, const char *query, int timeout)
 	}
 }
 
+/*
+ * Cloudberry: what identifies the segments in a configuration, one per line,
+ * without their roles, modes and states.  Returns NULL if it is not valid.
+ */
+static char *
+segmentIdentities(const char *buf)
+{
+	char	   *copy = pstrdup(buf);
+	char	   *result = palloc0(strlen(buf) + 2);
+	char	   *end = result;
+	char	   *saveptr = NULL;
+
+	for (char *line = strtok_r(copy, "\n", &saveptr); line; line = strtok_r(NULL, "\n", &saveptr))
+	{
+		int			dbid;
+		int			content;
+		int			port;
+		size_t		size = strlen(line) + 1;
+		char	   *hostname = palloc0(3 * size);
+		char	   *address = hostname + size;
+		char	   *datadir = address + size;
+
+		if (sscanf(line, "%d %d %*c %*c %*c %*c %d %s %s %s",
+				   &dbid, &content, &port, hostname, address, datadir) != 6)
+		{
+			pfree(hostname);
+			pfree(copy);
+			pfree(result);
+			return NULL;
+		}
+		end += sprintf(end, "%d %d %d %s %s %s\n",
+					   dbid, content, port, hostname, address, datadir);
+		pfree(hostname);
+	}
+
+	pfree(copy);
+	return result;
+}
+
+/* Cloudberry: whether both configurations have the same segments. */
+static bool
+haveSameSegments(const char *buf1, const char *buf2)
+{
+	char	   *ids1 = segmentIdentities(buf1);
+	char	   *ids2 = segmentIdentities(buf2);
+	bool		same = ids1 && ids2 && strlen(ids1) == strlen(ids2);
+
+	for (char *line = ids1; same && *line;)
+	{
+		char	   *end = strchr(line, '\n') + 1;
+		char		next = *end;
+		char	   *found = ids2;
+
+		*end = '\0';
+		while ((found = strstr(found, line)) != NULL &&
+			   found != ids2 && found[-1] != '\n')
+			found++;
+		same = found != NULL;
+		*end = next;
+		line = end;
+	}
+
+	if (ids1)
+		pfree(ids1);
+	if (ids2)
+		pfree(ids2);
+	return same;
+}
+
+/*
+ * Write the configuration to etcd without the coordinator.  Returns whether it
+ * is there now.
+ *
+ * Cloudberry: like the coordinator, ignore the update if the segments changed
+ * since the start of the round.  A standby that is promoted removes the old
+ * coordinator, and this must not bring it back.
+ */
+static bool
+writeDirectly(fts_context *context, char *buff)
+{
+	char	   *current = NULL;
+	bool		same;
+	bool		stored;
+
+	if (readFTSDumpFromETCD(&current) != 0 || current == NULL)
+	{
+		cbdb_log_error("fail to update segment, cannot read the current segments from etcd.");
+		return false;
+	}
+
+	same = haveSameSegments(current, buff);
+	stored = strcmp(current, buff) == 0;
+	pfree(current);
+	if (!same)
+	{
+		cbdb_log_warning("ignored the update, the segments changed.");
+		context->config_rejected = true;
+		return false;
+	}
+
+	return stored || writeFTSDumpFromETCD(buff) == 0;
+}
+
 /* Returns whether the configuration is in etcd now. */
 static 
 bool writeIntoBackend(fts_context *context, char * buff)
@@ -1179,7 +1282,7 @@ bool writeIntoBackend(fts_context *context, char * buff)
 		 * Also need lock the KEY and check the origin counts same with now one.
 		 */ 
 		cbdb_log_warning("no exist alive master/standby node. Write directly to etcd.");
-		stored = writeFTSDumpFromETCD(buff) == 0;
+		stored = writeDirectly(context, buff);
 		goto finish;
 	}
 
@@ -1231,7 +1334,7 @@ bool writeIntoBackend(fts_context *context, char * buff)
 		if (checkIfConnFailedDueToRecoveryInProgress(db_conn))
 		{
 			cbdb_log_warning("unable to update catalog when master/standby is recovering. Write directly to etcd.");
-			stored = writeFTSDumpFromETCD(buff) == 0;
+			stored = writeDirectly(context, buff);
 			goto finish;
 		}
 		else
@@ -1289,8 +1392,9 @@ finish:
 	return stored;
 }
 
+/* directly: without the coordinator */
 static 
-bool dumpFtsToETCD(fts_context *context)
+bool dumpFtsToETCD(fts_context *context, bool directly)
 {
 	int line_length = SEGMENT_CONFIGURATION_ONE_LINE_LENGTH;
 	int rc;
@@ -1320,6 +1424,15 @@ bool dumpFtsToETCD(fts_context *context)
 		fts_info = &(context->perSegInfos[response_index]);
 		primary_cdbinfo = fts_info->primary_cdbinfo;
 		mirror_cdbinfodbinfo = fts_info->mirror_cdbinfo;
+
+		if (context->old_coordinator &&
+			primary_cdbinfo->config->segindex == MASTER_CONTENT_ID)
+		{
+			strcpy(buf + next_index, context->old_coordinator);
+			next_index += strlen(context->old_coordinator);
+			index += 2;
+			continue;
+		}
 
 		rc = dumpSegConfigInfo(primary_cdbinfo->config, buf + next_index);
 		if (rc <= 0)
@@ -1353,7 +1466,7 @@ bool dumpFtsToETCD(fts_context *context)
 		goto error;
 	}
 
-	stored = writeIntoBackend(context, buf);
+	stored = directly ? writeDirectly(context, buf) : writeIntoBackend(context, buf);
 	if (stored)
 	{
 		cbdb_log_info("Already updated segment infos.");
@@ -1381,12 +1494,36 @@ updateConfiguration(fts_context *context,
 		UpdatePrimary = UpdateMirror = true;
 
 	bool UpdateNeeded = UpdatePrimary || UpdateMirror;
+	bool replaceCoordinator = primary->config->segindex == MASTER_CONTENT_ID &&
+		newPrimaryRole == GP_SEGMENT_CONFIGURATION_ROLE_MIRROR;
 
 	context->config_stored = true;
 	context->config_rejected = false;
 	if (!UpdateNeeded)
 	{
 		return UpdateNeeded;
+	}
+
+	/*
+	 * Cloudberry: when the standby is promoted, it removes the old coordinator
+	 * from the configuration, see gp_activate_standby().  That fails if it does
+	 * not have the role of a mirror anymore.  So for the rest of this round,
+	 * store the entries of both as they are now.  If the promotion fails, the
+	 * next round tries it again.
+	 *
+	 * But store the changes that the old coordinator did not take in this
+	 * round.  The new one cannot start without them if a primary failed too.
+	 */
+	if (replaceCoordinator)
+	{
+		int			length;
+
+		context->old_coordinator = palloc0(2 * (SEGMENT_CONFIGURATION_ONE_LINE_LENGTH) + 1);
+		length = dumpSegConfigInfo(primary->config, context->old_coordinator);
+		dumpSegConfigInfo(mirror->config, context->old_coordinator + length);
+		cbdb_log_info("replacing the coordinator (dbid=%d) by its standby (dbid=%d)",
+					  primary->config->dbid, mirror->config->dbid);
+		context->config_stored = dumpFtsToETCD(context, true);
 	}
 
 	if (UpdatePrimary)
@@ -1403,7 +1540,8 @@ updateConfiguration(fts_context *context,
 		mirror->config->mode = IsInSync ? GP_SEGMENT_CONFIGURATION_MODE_INSYNC : GP_SEGMENT_CONFIGURATION_MODE_NOTINSYNC;
 	}
 
-	context->config_stored = dumpFtsToETCD(context);
+	if (!replaceCoordinator)
+		context->config_stored = dumpFtsToETCD(context, false);
 
 	return UpdateNeeded;
 }
@@ -1709,6 +1847,7 @@ FtsWalRepInitProbeContext(CdbComponentDatabases *cdbs, fts_context *context, fts
 	context->unresponsive_dbid = 0;
 	context->config_stored = true;
 	context->config_rejected = false;
+	context->old_coordinator = NULL;
 	/*
 	 * context->num_pairs = segment counts
 	 * +1 for the master/standby
@@ -1822,6 +1961,8 @@ FtsWalRepMessageSegments(CdbComponentDatabases *cdbs, fts_config * context_confi
 
 	pruneRecoveryProgress(&context);
 	pfree(context.perSegInfos);
+	if (context.old_coordinator)
+		pfree(context.old_coordinator);
 	pfree(PollFds);
 	return is_updated;
 }

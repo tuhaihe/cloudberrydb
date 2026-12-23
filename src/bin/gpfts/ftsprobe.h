@@ -24,6 +24,7 @@ typedef struct
 	fts_config *config;
 	int16 unresponsive_dbid; /* coordinator that did not respond in time */
 	bool config_stored; /* whether the last change is in etcd */
+	char *old_coordinator; /* entries of the coordinator and its standby, once replaced */
 	bool config_rejected; /* the segments are not those of this round anymore */
 } fts_context;
 
