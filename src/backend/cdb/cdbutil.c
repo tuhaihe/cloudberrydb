@@ -2691,6 +2691,41 @@ cleanSegments(void)
 	heap_close(rel, NoLock);
 }
 
+/*
+ * Cloudberry: whether both configurations have the same segments, in the same
+ * places.  The roles, modes and states may differ.
+ */
+static bool
+haveSameSegments(GpSegConfigEntry *configs1, int count1,
+				 GpSegConfigEntry *configs2, int count2)
+{
+	if (count1 != count2)
+		return false;
+
+	for (int i = 0; i < count1; i++)
+	{
+		GpSegConfigEntry *a = &configs1[i];
+		bool		found = false;
+
+		for (int j = 0; j < count2 && !found; j++)
+		{
+			GpSegConfigEntry *b = &configs2[j];
+
+			found = a->dbid == b->dbid &&
+				a->segindex == b->segindex &&
+				a->port == b->port &&
+				strcmp(a->hostname, b->hostname) == 0 &&
+				strcmp(a->address, b->address) == 0 &&
+				strcmp(a->datadir, b->datadir) == 0;
+		}
+
+		if (!found)
+			return false;
+	}
+
+	return true;
+}
+
 void
 rewriteSegments(char *rewrite_string, bool allow_diff_db_counts)
 {
@@ -2711,19 +2746,28 @@ rewriteSegments(char *rewrite_string, bool allow_diff_db_counts)
 
 	if (!allow_diff_db_counts)
 	{
+		bool		same_segments;
+
 		tmp_configs = readGpSegConfigFromETCDAllowNull(&total_dbs_in_etcd);
+
+		/*
+		 * If the current segments do not match the FTS results, a tool like
+		 * gpinitstandby may have changed them during the probe round.
+		 * Overriding them here would lose its change.
+		 *
+		 * Cloudberry: comparing only the counts is not enough, because a tool
+		 * can remove one segment and add another.
+		 */
+		same_segments = haveSameSegments(configs, total_dbs,
+										 tmp_configs, total_dbs_in_etcd);
 		cleanGpSegConfigs(tmp_configs, total_dbs_in_etcd);
 
-		/* ff current segment counts not match the FTS results 
-		 * it may means that during `ftsprobe`, user additionally operate some tools(like gpinitstanby)
-		 * which will make segment counts change. If force to override segment info here, 
-		 * may cause loss of some segment record.
-		 */
-		if (total_dbs_in_etcd != total_dbs)
+		if (!same_segments)
 		{
+			cleanGpSegConfigs(configs, total_dbs);
 			pfree(rewrite_string_cpy);
 			heap_close(rel, NoLock);
-			elog(WARNING, "Ignored update from fts, Current segments counts changed.");
+			elog(WARNING, "Ignored update from fts, the current segments changed.");
 			return;
 		}
 	}
@@ -2772,7 +2816,7 @@ updateSegmentModeStatus(int16 dbid, char mode, char status)
 
 	configs = readGpSegConfigFromETCD(&total_dbs, false);
 
-	rewrite_buf = palloc0(SEGMENT_CONFIGURATION_ONE_LINE_LENGTH * (total_dbs - 1));
+	rewrite_buf = palloc0(SEGMENT_CONFIGURATION_ONE_LINE_LENGTH * total_dbs + 1);
 	rewrite_ptr = rewrite_buf;
 	for (index = 0; index < total_dbs; index++)
 	{
@@ -2780,8 +2824,8 @@ updateSegmentModeStatus(int16 dbid, char mode, char status)
 		if (config->dbid == dbid)
 		{
 			found = true;
-			configs->mode = mode;
-			configs->status = status;
+			config->mode = mode;
+			config->status = status;
 		} 
 
 		dump_bytes = dumpSegConfigInfo(config, rewrite_ptr);
