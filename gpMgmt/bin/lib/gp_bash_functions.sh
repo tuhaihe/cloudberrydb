@@ -1212,7 +1212,10 @@ RESOLVE_HOSTNAME() {
         echo "RESOLVE_HOSTNAME invalid params..."
     fi
     HOSTNAME=$1
-    HOSTIP=`getent hosts $HOSTNAME | awk '{ print $1 }'`
+    # Cloudberry: "getent hosts" can print ::1 for the name of this host, even
+    # if /etc/hosts has another address.  Only IPv4 works, because the callers
+    # and gp_etcd_endpoints do not put brackets around an address.
+    HOSTIP=`getent ahostsv4 $HOSTNAME | awk 'NR == 1 { print $1 }'`
     echo "$HOSTIP"
 }
 
