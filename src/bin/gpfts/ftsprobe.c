@@ -911,7 +911,11 @@ ftsReceive(fts_context *context)
 				{
 					/*
 					 * There is not enough data in the buffer.
+					 *
+					 * Cloudberry: wait for the rest.  ftsPoll() skips the
+					 * connection otherwise, and does not check its timeout.
 					 */
+					fts_info->poll_events = POLLIN;
 					break;
 				}
 
@@ -1110,14 +1114,63 @@ static int dumpSegConfigInfo(GpSegConfigEntry *config, char * buf)
 			config->hostname, config->address, config->datadir);
 }
 
+/*
+ * Cloudberry: like PQexec(), but gives up after a number of seconds.  Returns
+ * NULL then, and also if the connection fails.
+ */
+static PGresult *
+execWithTimeout(PGconn *conn, const char *query, int timeout)
+{
+	pg_time_t	deadline = (pg_time_t) time(NULL) + timeout;
+
+	/* The query can be longer than what the socket takes at once. */
+	if (PQsetnonblocking(conn, 1) != 0 || !PQsendQuery(conn, query))
+		return NULL;
+
+	while (true)
+	{
+		struct pollfd fd;
+		pg_time_t	now;
+		int			unsent = PQflush(conn);
+
+		if (unsent < 0)
+			return NULL;
+		if (unsent == 0 && !PQisBusy(conn))
+			return PQgetResult(conn);
+
+		now = (pg_time_t) time(NULL);
+		if (now >= deadline)
+			return NULL;
+
+		fd.fd = PQsocket(conn);
+		fd.events = POLLIN | (unsent ? POLLOUT : 0);
+		fd.revents = 0;
+		if (poll(&fd, 1, (int) (deadline - now) * 1000) < 0)
+		{
+			if (errno != EINTR)
+				return NULL;
+			continue;
+		}
+		if (fd.revents && !PQconsumeInput(conn))
+			return NULL;
+	}
+}
+
+/* Returns whether the configuration is in etcd now. */
 static 
 bool writeIntoBackend(fts_context *context, char * buff)
 {
+	bool		stored = false;
+	int			timeout = FTS_STORE_TIMEOUT(context->config);
+	pg_time_t	start;
 	char * rewrite_sql = NULL;
 	PGconn *db_conn = NULL;
 	PGresult *res = NULL;
 	char connstr_source[1024] = {0};
 	CdbComponentDatabaseInfo * master_segment;
+
+	/* A pass can store many changes, and each of them can take long. */
+	expectFTSProgress(FTS_MAX_PASS_SECONDS(context->config));
 
 	master_segment = getActiveMaster(context);
 	if (!master_segment)
@@ -1126,7 +1179,19 @@ bool writeIntoBackend(fts_context *context, char * buff)
 		 * Also need lock the KEY and check the origin counts same with now one.
 		 */ 
 		cbdb_log_warning("no exist alive master/standby node. Write directly to etcd.");
-		writeFTSDumpFromETCD(buff);
+		stored = writeFTSDumpFromETCD(buff) == 0;
+		goto finish;
+	}
+
+	/*
+	 * Cloudberry: this blocks the probes of all segments, so wait only once in
+	 * a round for a coordinator that hangs.  The next round stores the changes,
+	 * or this one, once it has replaced the coordinator by its standby.
+	 */
+	if (master_segment->config->dbid == context->unresponsive_dbid)
+	{
+		cbdb_log_warning("not updating segments, the coordinator (dbid=%d) did not respond in this round.",
+						 master_segment->config->dbid);
 		goto finish;
 	}
 
@@ -1146,9 +1211,14 @@ bool writeIntoBackend(fts_context *context, char * buff)
 			master_segment->config->port);
 	}
 	
+	snprintf(connstr_source + strlen(connstr_source),
+		sizeof(connstr_source) - strlen(connstr_source),
+		CONNECTION_SOURCE_TIMEOUT, timeout, timeout);
+
 	rewrite_sql = palloc0(strlen(REWRITE_SEGMENTS_INFO_SQL) + strlen(buff) + 1);
 	snprintf(rewrite_sql,strlen(REWRITE_SEGMENTS_INFO_SQL) + strlen(buff) + 1, REWRITE_SEGMENTS_INFO_SQL, buff);
 	
+	start = (pg_time_t) time(NULL);
 	db_conn = PQconnectdb(connstr_source);
 
 	if (PQstatus(db_conn) == CONNECTION_BAD)
@@ -1161,12 +1231,14 @@ bool writeIntoBackend(fts_context *context, char * buff)
 		if (checkIfConnFailedDueToRecoveryInProgress(db_conn))
 		{
 			cbdb_log_warning("unable to update catalog when master/standby is recovering. Write directly to etcd.");
-			writeFTSDumpFromETCD(buff);
+			stored = writeFTSDumpFromETCD(buff) == 0;
 			goto finish;
 		}
 		else
 		{
 			cbdb_log_error("fail to update segment, %s", PQerrorMessage(db_conn));
+			if ((pg_time_t) time(NULL) - start >= timeout)
+				context->unresponsive_dbid = master_segment->config->dbid;
 			goto finish;
 		}
 	}
@@ -1178,19 +1250,35 @@ bool writeIntoBackend(fts_context *context, char * buff)
 		goto finish;
 	}
 
-	res = PQexec(db_conn, rewrite_sql);
+	start = (pg_time_t) time(NULL);
+	res = execWithTimeout(db_conn, rewrite_sql, timeout);
 	if (!res || PQresultStatus(res) != PGRES_TUPLES_OK)
 	{
 		cbdb_log_error("rewrite message: %s", rewrite_sql);
 		cbdb_log_error("rewrite message exec failed: %s", PQerrorMessage(db_conn));
+		if ((pg_time_t) time(NULL) - start >= timeout)
+		{
+			cbdb_log_error("the coordinator (dbid=%d) did not respond in %d seconds.",
+						   master_segment->config->dbid, timeout);
+			context->unresponsive_dbid = master_segment->config->dbid;
+		}
+		PQclear(res);
 		goto finish;
+	}
+
+	/* The coordinator ignores the update if a tool changed the segments. */
+	stored = strcmp(PQgetvalue(res, 0, 0), "1") == 0;
+	if (!stored)
+	{
+		cbdb_log_warning("the coordinator ignored the update, the segments changed.");
+		context->config_rejected = true;
 	}
 
 	PQclear(res);
 	pfree(rewrite_sql);
 	PQfinish(db_conn);
 
-	return true;
+	return stored;
 
 finish:
 	if (db_conn)
@@ -1198,7 +1286,7 @@ finish:
 	if (rewrite_sql)
 		pfree(rewrite_sql);
 
-	return false;
+	return stored;
 }
 
 static 
@@ -1211,6 +1299,7 @@ bool dumpFtsToETCD(fts_context *context)
 	int index = 0;
 	int response_index;
 	int next_index = 0;
+	bool stored;
 	fts_segment_info *fts_info;
 	CdbComponentDatabaseInfo * primary_cdbinfo, *mirror_cdbinfodbinfo;
 
@@ -1264,13 +1353,14 @@ bool dumpFtsToETCD(fts_context *context)
 		goto error;
 	}
 
-	if (writeIntoBackend(context, buf))
+	stored = writeIntoBackend(context, buf);
+	if (stored)
 	{
 		cbdb_log_info("Already updated segment infos.");
 	}
 
 	pfree(buf);
-	return true;
+	return stored;
 error:
 	pfree(buf);
 	return false;
@@ -1291,6 +1381,9 @@ updateConfiguration(fts_context *context,
 		UpdatePrimary = UpdateMirror = true;
 
 	bool UpdateNeeded = UpdatePrimary || UpdateMirror;
+
+	context->config_stored = true;
+	context->config_rejected = false;
 	if (!UpdateNeeded)
 	{
 		return UpdateNeeded;
@@ -1310,7 +1403,7 @@ updateConfiguration(fts_context *context,
 		mirror->config->mode = IsInSync ? GP_SEGMENT_CONFIGURATION_MODE_INSYNC : GP_SEGMENT_CONFIGURATION_MODE_NOTINSYNC;
 	}
 
-	dumpFtsToETCD(context);
+	context->config_stored = dumpFtsToETCD(context);
 
 	return UpdateNeeded;
 }
@@ -1367,6 +1460,21 @@ processResponse(fts_context *context)
 							GP_SEGMENT_CONFIGURATION_ROLE_PRIMARY,
 							GP_SEGMENT_CONFIGURATION_ROLE_MIRROR,
 							IsInSync, IsPrimaryAlive, IsMirrorAlive);
+
+						/*
+						 * Cloudberry: without that, a later round could promote
+						 * the mirror, which lacks the commits made meanwhile.
+						 * Leave them blocked until the next round.
+						 */
+						if (!context->config_stored)
+						{
+							cbdb_log_warning("not turning syncrep off on (content=%d, dbid=%d), "
+											 "the mirror is not marked down yet",
+											 primary->config->segindex, primary->config->dbid);
+							fts_info->state = FTS_RESPONSE_PROCESSED;
+							break;
+						}
+
 						/*
 						 * Now that the configuration is updated, FTS must notify
 						 * the primaries to unblock commits by sending syncrep off
@@ -1476,6 +1584,16 @@ processResponse(fts_context *context)
 						GP_SEGMENT_CONFIGURATION_ROLE_MIRROR, /* newPrimaryRole */
 						GP_SEGMENT_CONFIGURATION_ROLE_PRIMARY, /* newMirrorRole */
 						IsInSync, IsPrimaryAlive, IsMirrorAlive);
+
+					/*
+					 * Cloudberry: this mirror may not be the right one anymore.
+					 * The next round reads the new segments.
+					 */
+					if (context->config_rejected)
+					{
+						fts_info->state = FTS_RESPONSE_PROCESSED;
+						break;
+					}
 
 					/*
 					 * Swap the primary and mirror references so that the
@@ -1588,6 +1706,9 @@ FtsWalRepInitProbeContext(CdbComponentDatabases *cdbs, fts_context *context, fts
 {
 	context->num_pairs = cdbs->total_segments;
 	context->config = context_config;
+	context->unresponsive_dbid = 0;
+	context->config_stored = true;
+	context->config_rejected = false;
 	/*
 	 * context->num_pairs = segment counts
 	 * +1 for the master/standby
@@ -1681,6 +1802,7 @@ FtsWalRepMessageSegments(CdbComponentDatabases *cdbs, fts_config * context_confi
 	/* Cloudberry: without the FTS lock, leave the segments to another gpfts. */
 	while (!allDone(&context) && FtsIsActive() && holdsFTSLock())
 	{
+		expectFTSProgress(FTS_MAX_PASS_SECONDS(context_config));
 		ftsConnect(&context);
 		ftsPoll(&context);
 		ftsSend(&context);
