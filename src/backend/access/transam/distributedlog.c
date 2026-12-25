@@ -191,6 +191,7 @@ DistributedLog_AdvanceOldestXmin(TransactionId oldestLocalXmin,
 {
 	TransactionId oldestXmin;
 	TransactionId oldOldestXmin;
+	TransactionId cutoffXid;
 	int			currPage;
 	int			slotno;
 	bool		DistributedLogControlLockHeldByMe = false;
@@ -302,8 +303,20 @@ DistributedLog_AdvanceOldestXmin(TransactionId oldestLocalXmin,
 
 	LWLockRelease(DistributedLogTruncateLock);
 
-	if (TransactionIdToSegment(oldOldestXmin) < TransactionIdToSegment(oldestXmin))
-		DistributedLog_Truncate(oldestXmin);
+	/*
+	 * oldestXmin can be the next XID to be assigned.  If that is the first
+	 * XID of a segment, its page doesn't exist yet, and passing it as the
+	 * cutoff would trigger SimpleLruTruncate's wraparound detection.  So, like
+	 * TruncateSUBTRANS(), step back one XID.  Do that for both values, so that
+	 * we truncate as soon as oldestXmin moves past the first XID of a segment.
+	 * oldestXmin only moves forward, so a different segment is a newer one, also
+	 * across XID wraparound.
+	 */
+	cutoffXid = oldestXmin;
+	TransactionIdRetreat(cutoffXid);
+	TransactionIdRetreat(oldOldestXmin);
+	if (TransactionIdToSegment(oldOldestXmin) != TransactionIdToSegment(cutoffXid))
+		DistributedLog_Truncate(cutoffXid);
 
 	return oldestXmin;
 }

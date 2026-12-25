@@ -306,9 +306,9 @@ drop table t_alter_snapshot_test;
 ----------------------------------------
 -- Case 1. Test that when we advanced DLOG's oldestXmin to the
 -- latestCompletedXid + 1, and that it is the first xid of the
--- next segment, we would truncate all DLOG segments (all txs
--- have completed and no longer needed). And in that case, we
--- should still be able to advance properly after restart.
+-- next segment, we keep the segment of latestCompletedXid until
+-- the next segment exists. And in that case, we should still be
+-- able to advance properly after restart.
 create table distributed_snapshot_fix1(a int);
 
 -- On a primary, burn xids until the next xid is the first one of a segment,
@@ -325,19 +325,22 @@ create table distributed_snapshot_fix1(a int);
 1Uq:
 1q:
 
+-- Do a SELECT. This assigns distributed snapshot but it won't assign new xid, so
+-- we'll advance to the next future xid, whose page doesn't exist yet. That must
+-- not be reported as wraparound.
+! psql -At -d isolation2test -c "set client_min_messages = log;" -c "select 'count: ' || count(*) from distributed_snapshot_fix1;" 2>&1 | grep -o "^count: .*\|apparent wraparound";
+
 -- Restart server, so that DistributedLogCtl->shared->latest_page_number is
--- initialized to be the one that the next xid is on. When that happens, and
--- when we do DistributedLog_AdvanceOldestXmin() again in the next query, we
--- would successfully truncate the current working segment.
+-- initialized to be the one that the next xid is on.
 select pg_ctl(datadir, 'restart') from gp_segment_configuration where role = 'p' and content = 1;
 
--- Do a SELECT. This assigns distributed snapshot but it won't assign new xid.
--- Since we'll advance to the next future xid which is the first xid of the next segment,
--- this will get all DLOG segments truncated.
+-- Do a SELECT. This advances to the next future xid again, which must not
+-- truncate the current working segment.
 1: select * from distributed_snapshot_fix1;
 
--- Checking the DLOG segments we have right now, which is none.
-1U: select count(*) from gp_distributed_log;
+-- Checking the DLOG segments we have right now, which is only the one
+-- of the last assigned xid.
+1U: select f = lpad(upper(to_hex((txid_snapshot_xmax(txid_current_snapshot()) - 1) / 131072)), 4, '0') as is_last_used from pg_ls_dir('pg_distributedlog') f;
 
 1Uq:
 1q:
@@ -350,6 +353,14 @@ select pg_ctl(datadir, 'restart') from gp_segment_configuration where role = 'p'
 -- truncated the segment that latestCompletedXid is on. Now we don't, because we will
 -- be advancing from latestCompletedXid + 1.
 1: select * from distributed_snapshot_fix1;
+
+-- Use the first xid of the next segment. Once we advance past it, the previous
+-- segment is truncated, and only the new one is left. The checkpoint makes sure
+-- that the new one is on disk.
+1: insert into distributed_snapshot_fix1 select generate_series(1, 10);
+1: select count(*) from distributed_snapshot_fix1;
+1U: checkpoint;
+1U: select f = lpad(upper(to_hex((txid_snapshot_xmax(txid_current_snapshot()) - 1) / 131072)), 4, '0') as is_last_used from pg_ls_dir('pg_distributedlog') f;
 
 
 -- test the distributed snapshot in the situation of direct dispatch
