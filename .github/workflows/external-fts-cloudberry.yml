@@ -47,6 +47,8 @@
 name: External FTS
 
 on:
+  push:
+    branches: ['ci-verify-external-fts*']
   pull_request:
     branches: [main, REL_2_STABLE]
     types: [opened, synchronize, reopened]
@@ -133,6 +135,7 @@ jobs:
           LOGS_DIR: build-logs
         run: |
           set -eo pipefail
+          [ -e ../cloudberry ] || ln -s "$(basename "$PWD")" ../cloudberry
           if ! su - gpadmin -c "/tmp/init_system.sh"; then
             echo "::error::Container initialization failed"
             exit 1
@@ -290,6 +293,7 @@ jobs:
           LOGS_DIR: build-logs
         run: |
           set -eo pipefail
+          [ -e ../cloudberry ] || ln -s "$(basename "$PWD")" ../cloudberry
           if ! su - gpadmin -c "/tmp/init_system.sh"; then
             echo "::error::Container initialization failed"
             exit 1
