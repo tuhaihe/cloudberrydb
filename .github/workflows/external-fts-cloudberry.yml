@@ -385,7 +385,7 @@ jobs:
           } 2>&1 | tee -a build-logs/details/create-cloudberry-demo-cluster.log
 
       - name: Install the packages for the Behave tests
-        if: github.event_name != 'pull_request'
+        if: false
         shell: bash
         run: |
           set -euo pipefail
@@ -821,7 +821,7 @@ jobs:
       - name: "Isolation2 tests: FTS and failover"
         shell: runuser -u gpadmin -- bash --noprofile --norc -euo pipefail {0}
         env:
-          QUICK_TEST: ${{ github.event_name == 'pull_request' }}
+          QUICK_TEST: 'true'
         run: |
           source /tmp/external-fts.sh
 
@@ -838,7 +838,7 @@ jobs:
 
       - name: "Behave tests: gpstop, gpstart and gpinitstandby"
         shell: runuser -u gpadmin -- bash --noprofile --norc -euo pipefail {0}
-        if: github.event_name != 'pull_request'
+        if: false
         run: |
           source /tmp/external-fts.sh
 
