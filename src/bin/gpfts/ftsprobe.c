@@ -649,7 +649,14 @@ ftsPoll(fts_context *context)
 									 */
 	}
 	if (nfds == 0)
+	{
+		/*
+		 * Cloudberry: failed connections have no socket to poll while they wait
+		 * for the next retry.  Wait a moment, instead of using a full CPU core.
+		 */
+		poll(NULL, 0, 50);
 		return;
+	}
 
 	nready = poll(PollFds, nfds, 50);
 	if (nready < 0)
